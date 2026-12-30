@@ -51,6 +51,9 @@ A statement turns a state into a next state, or into *unreachable* when control 
 - **R1, second use.** A consuming call that finds its key consumed by a *different* call is reported.
 - **R2, every pass.** A consuming call that finds its key consumed by *itself* is reported. This only happens on the second
   walk of a loop.
+- **Once per loop.** R2 is not reported when the call sits under `if target == constant` (also inside `and`, or a `match`
+  case on the target) and `target` is a target of the loop that repeats it. `for i in ...: if i == 0:` draws once. Two such
+  branches that use one key are still reported by R1.
 - One report per call; the first reason found wins.
 
 **Bindings** clear a name: assignment, annotated assignment with a value, augmented assignment, `for` target, `with ... as`,
@@ -97,7 +100,8 @@ unconsumed, and afterwards the outer names have their earlier state. Other names
    - `x = normal(key)` in a loop body that rebinds `key` only in one branch
    - `key=` form, and the imports `from jax import random`, `import jax.random as jr`, `from jax.random import normal`
 2. Silent:
-   - `key, sub = split(key)` before each draw, in and out of a loop; a draw from `sub` before and after such a loop
+   - `key, sub = split(key)` before each draw, in and out of a loop; a draw from `sub` before
+     and after a loop that only rebinds it (if the loop also draws from `sub`, the later draw is real reuse)
    - `if c: normal(key)` / `else: uniform(key)`; `if c: return normal(key)` then `uniform(key)`; nested `if`/`else` that both
      return, then a draw; `normal(key) if c else uniform(key)`
    - in a loop: `if c: return normal(key)`; `if c: x = normal(key); break`; a body that always returns
@@ -125,3 +129,6 @@ arrays are not tracked. A key consumed only under two conditions that never hold
 - 2026-12-30: adversarial review (`dsp_91c97c7de1db43e5`, not_ready: 1 blocking, 8 warnings, 3 suggestions). All twelve
   accepted. The loop rule is now a second walk of the body instead of a list of exemptions, and joins, `try`,
   comprehension scope and the acceptance tests are defined.
+- 2026-12-30: measured on the pinned corpus: 4 findings, of which 1 was wrong in practice (25%, over the 20% limit):
+  aminx `src/aminx/host/runner.py` line 2962, a `split` that runs only when the loop's feature name equals one constant. Added
+  the once-per-loop rule and measured again; see the PR for the result.

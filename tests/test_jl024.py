@@ -613,3 +613,66 @@ def test_nested_loops_six_deep_finish_well_under_a_second() -> None:
     elapsed = time.perf_counter() - start
     assert diags == []
     assert elapsed < 0.5, f"six-deep nested loops took {elapsed:.3f}s"
+
+
+# --- draws guarded by an equality test on the loop variable run once per loop -------------------
+
+_GUARD_HEAD = "import jax\ndef f(key, n, names, xs):\n"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "body",
+    [
+        "    for name in names:\n        if name == 'a':\n            x = jax.random.normal(key)\n",
+        "    for i in range(n):\n        if i == 0 and n > 1:\n            x = jax.random.normal(key)\n",
+        "    for i, name in enumerate(names):\n        if name == 'b':\n            pass\n"
+        "        elif 'a' == name:\n            x = jax.random.normal(key)\n",
+        "    for name in names:\n        match name:\n            case 'a':\n"
+        "                x = jax.random.normal(key)\n",
+    ],
+)
+def test_draw_guarded_by_loop_variable_is_silent(body: str) -> None:
+    assert _messages(_GUARD_HEAD + body) == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("body", "line"),
+    [
+        # two branches use one key on different passes
+        (
+            "    for name in names:\n        if name == 'a':\n            x = jax.random.normal(key)\n"
+            "        elif name == 'b':\n            x = jax.random.uniform(key)\n",
+            7,
+        ),
+        # guarded in the inner loop, but the outer loop repeats it
+        (
+            "    for x in xs:\n        for name in names:\n            if name == 'a':\n"
+            "                y = jax.random.normal(key)\n",
+            6,
+        ),
+        # the guard is not on the loop variable, or is not an equality with a constant
+        ("    for name in names:\n        if n == 1:\n            x = jax.random.normal(key)\n", 5),
+        ("    for i in range(n):\n        if i == n:\n            x = jax.random.normal(key)\n", 5),
+        ("    for i in range(n):\n        if i != 0:\n            x = jax.random.normal(key)\n", 5),
+        (
+            "    for i in range(n):\n        if i == 0 or n:\n            x = jax.random.normal(key)\n",
+            5,
+        ),
+        # the else branch runs on every other pass
+        (
+            "    for i in range(n):\n        if i == 0:\n            pass\n        else:\n"
+            "            x = jax.random.normal(key)\n",
+            7,
+        ),
+    ],
+)
+def test_other_guards_still_flag(body: str, line: int) -> None:
+    assert line in [ln for ln, _ in _messages(_GUARD_HEAD + body)]
+
+
+def _messages(src: str) -> list[tuple[int, str]]:
+    from jaxlint.core.sensors.key_reuse import key_reuse_diagnostics
+
+    return [(d.line, d.message) for d in key_reuse_diagnostics(ast.parse(src), Path("m.py"))]

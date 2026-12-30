@@ -90,9 +90,11 @@ def key_reuse_diagnostics(tree: ast.Module, path: Path) -> list[Diagnostic]:
 
 
 class _Frame:
-    """Break and continue states of one enclosing loop, collected while its body is walked."""
+    """One enclosing loop: its targets, whether this is its second walk, and its jump states."""
 
-    def __init__(self) -> None:
+    def __init__(self, targets: set[str]) -> None:
+        self.targets = targets
+        self.repeating = False
         self.breaks: list[dict[str, ast.Call]] = []
         self.continues: list[dict[str, ast.Call]] = []
 
@@ -107,13 +109,14 @@ class _Walker:
         self.path = path
         self.reports: dict[ast.Call, Diagnostic] = {}
         self._frames: list[_Frame] = []
+        self._guards: list[set[str]] = []
 
     def run_body_scope(self, body: list[ast.stmt]) -> None:
-        self._frames = []
+        self._frames, self._guards = [], []
         self._stmts(body, {})
 
     def run_expression_scope(self, expr: ast.expr) -> None:
-        self._frames = []
+        self._frames, self._guards = [], []
         self._expr(expr, {})
 
     # Statements ---------------------------------------------------------------------------
@@ -155,6 +158,7 @@ class _Walker:
                 lambda s: self._target(node.target, s),
                 node.body,
                 node.orelse,
+                targets=_names_in(node.target),
                 exit_after_head=False,
             )
         if isinstance(node, ast.While):
@@ -163,11 +167,14 @@ class _Walker:
                 lambda s: self._expr(node.test, s),
                 node.body,
                 node.orelse,
+                targets=set(),
                 exit_after_head=True,
             )
         if isinstance(node, ast.If):
             state = self._expr(node.test, state)
+            self._guards.append(_names_equal_to_constant(node.test))
             then = self._stmts(node.body, dict(state))
+            self._guards.pop()
             other = self._stmts(node.orelse, dict(state))
             return _join_all([then, other])
         if isinstance(node, (ast.With, ast.AsyncWith)):
@@ -229,6 +236,7 @@ class _Walker:
         body: list[ast.stmt],
         orelse: list[ast.stmt],
         *,
+        targets: set[str],
         exit_after_head: bool,
     ) -> _State:
         """Walk a loop: the body once, then once more from its loop-back state (finds R2).
@@ -238,13 +246,14 @@ class _Walker:
         when the loop-back state equals the entry state, since it would repeat the first walk.
         """
         entry = dict(state)
-        frame = _Frame()
+        frame = _Frame(targets)
         self._frames.append(frame)
         try:
             after_head = head(dict(state))
             exit_state = dict(after_head) if exit_after_head else None
             loop_back = _join_all([self._stmts(body, after_head), *frame.take_continues()])
             if loop_back is not None and loop_back != entry:
+                frame.repeating = True
                 after_head = head(dict(loop_back))
                 if exit_after_head:
                     exit_state = dict(after_head)
@@ -285,7 +294,12 @@ class _Walker:
             cstate = self._pattern(case.pattern, dict(state))
             if case.guard is not None:
                 cstate = self._expr(case.guard, cstate)
+            by_value = isinstance(case.pattern, (ast.MatchValue, ast.MatchSingleton))
+            subject = node.subject
+            named = by_value and isinstance(subject, ast.Name)
+            self._guards.append(_names_in(subject) if named else set())
             outs.append(self._stmts(case.body, cstate))
+            self._guards.pop()
             if case.guard is None and _is_catch_all(case.pattern):
                 catch_all = True
         if not catch_all:
@@ -353,9 +367,20 @@ class _Walker:
         first = state.get(key.id)
         if first is None:
             state[key.id] = node
-        elif node not in self.reports:
+        elif node not in self.reports and not (first is node and self._runs_once()):
             self.reports[node] = self._diagnostic(node, key.id, first)
         return state
+
+    def _runs_once(self) -> bool:
+        """True when the loop being repeated picks this code by ``target == constant``.
+
+        ``for name in names: if name == "a": draw(key)`` draws once per loop, not on every pass.
+        The innermost loop on its second walk is the one that brought the call back to itself.
+        """
+        for frame in reversed(self._frames):
+            if frame.repeating:
+                return any(frame.targets & names for names in self._guards)
+        return False
 
     def _comprehension(
         self,
@@ -365,9 +390,7 @@ class _Walker:
         """Walk a comprehension like a loop body; its targets are local to it."""
         generators = node.generators
         state = self._expr(generators[0].iter, state)
-        bound = {
-            n.id for gen in generators for n in ast.walk(gen.target) if isinstance(n, ast.Name)
-        }
+        bound = {name for gen in generators for name in _names_in(gen.target)}
         outer = {name: state[name] for name in bound if name in state}
 
         def one_pass(s: dict[str, ast.Call]) -> dict[str, ast.Call]:
@@ -383,7 +406,11 @@ class _Walker:
         first = one_pass(dict(state))
         result = first
         if first != state:
+            frame = _Frame(set())
+            frame.repeating = True
+            self._frames.append(frame)
             result = one_pass(dict(first))
+            self._frames.pop()
         for name in bound:
             if name in outer:
                 result[name] = outer[name]
@@ -416,6 +443,25 @@ def _key_name(node: ast.Call) -> ast.Name | None:
     else:
         arg = next((kw.value for kw in node.keywords if kw.arg == "key"), None)
     return arg if isinstance(arg, ast.Name) else None
+
+
+def _names_in(target: ast.expr) -> set[str]:
+    return {n.id for n in ast.walk(target) if isinstance(n, ast.Name)}
+
+
+def _names_equal_to_constant(test: ast.expr) -> set[str]:
+    """Names that ``test`` requires to equal a constant: ``x == "a"``, also inside ``and``."""
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        return {name for value in test.values for name in _names_equal_to_constant(value)}
+    if (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], (ast.Eq, ast.Is))
+    ):
+        sides = [test.left, test.comparators[0]]
+        if any(isinstance(side, ast.Constant) for side in sides):
+            return {side.id for side in sides if isinstance(side, ast.Name)}
+    return set()
 
 
 def _defaults(args: ast.arguments) -> list[ast.expr]:
