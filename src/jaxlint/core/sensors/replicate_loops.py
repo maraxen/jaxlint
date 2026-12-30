@@ -9,10 +9,10 @@ signals add recall for loops the name rule misses (one diagnostic per loop, seve
 - S3 indexing keys: ``range(...)`` with a single-name target ``i`` and ``K[i]`` in a call argument,
   where ``K`` is split-derived, or a ``keys``-like parameter in a module that imports JAX.
 
-Guards for S1-S3: a loop that carries state (an iteration reads a name before setting it, and the
-body sets that name; advancing a key with ``split`` or ``fold_in`` does not count) is skipped; S2 and
-S3 do not apply inside ``__init__`` or ``__post_init__``. Loops inside a JIT/GRAD kernel are
-skipped.
+Guards: a loop that carries state (an iteration reads a name before setting it, and the body sets
+that name; advancing a key with ``split`` or ``fold_in`` does not count) is skipped; S2 and S3 do not
+apply inside ``__init__`` or ``__post_init__``. The name rule also skips loops that read a stopwatch
+and names that count spatial copies (``n_reps_per_dim``). Loops inside a JIT/GRAD kernel are skipped.
 """
 
 from __future__ import annotations
@@ -31,6 +31,8 @@ _REPLICATE_RE = re.compile(
     r"|n_?trial|n_?seed|n_?sample",
     re.IGNORECASE,
 )
+_SPATIAL_RE = re.compile(r"_per_(?:dim|axis|side|cell|edge)", re.IGNORECASE)  # tiles, not replicates
+_STOPWATCH: frozenset[str] = frozenset({"time.perf_counter", "time.perf_counter_ns"})
 _RESTART_RE = re.compile(r"(?:^|_)n_?(inits?|restarts?)$", re.IGNORECASE)
 _KEY_PARAM_RE = re.compile(r"(?:sub)?keys|\w*_keys")  # matched with fullmatch
 _SPLIT = "jax.random.split"
@@ -161,7 +163,13 @@ class ReplicateLoopSensor(ast.NodeVisitor):
         """The flag for ``loop``: the name rule first, then S1-S3; None when not flagged."""
         name = _replicate_name(loop.iter, _REPLICATE_RE)
         if name is not None:
-            return None if name in self._replicate_flags else _Flag(name, False, False)
+            skip = (
+                name in self._replicate_flags
+                or _SPATIAL_RE.search(name) is not None
+                or _is_benchmark(loop, self.aliases)
+                or _carries_state(loop, self.aliases)
+            )
+            return None if skip else _Flag(name, False, False)
         flag = self._signal_flag(loop)
         if flag is None or flag.name in self._replicate_flags or flag.name in self._signal_flags:
             return None
@@ -226,6 +234,12 @@ class ReplicateLoopSensor(ast.NodeVisitor):
             and name in scope.params
             and _KEY_PARAM_RE.fullmatch(name) is not None
         )
+
+
+def _is_benchmark(loop: ast.For, aliases: dict[str, str]) -> bool:
+    """True when the body reads a stopwatch: batching would change what is being timed."""
+    heads = (resolve_dotted(n.func, aliases) for n in ast.walk(loop) if isinstance(n, ast.Call))
+    return any(h is not None and (h in _STOPWATCH or h.startswith("timeit.")) for h in heads)
 
 
 def _identifier_matches(expr: ast.expr, pattern: re.Pattern[str]) -> str | None:
