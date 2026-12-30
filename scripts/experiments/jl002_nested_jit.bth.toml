@@ -1,0 +1,45 @@
+[experiment]
+hypothesis = "On CPU, jax.jit on a small helper changes neither the number of fusions nor the number of calls in the compiled caller, and does not slow it by more than 10%. If so, JL002's reason is false and the rule is retired; if not, retirement stops and goes back to the owner."
+stage_name = "validation"
+novel = true
+
+# An untracked look on 2026-12-30 already covered two_calls, scan, grad and vmap in a similar form.
+# The other five cases, the 10% bound and the control were chosen before being run.
+
+[outcomes.instrument_failed]
+condition = "NOT control_detected"
+decision = "fix the measurement; conclude nothing"
+reasoning = "a barrier that blocks fusion must change the fusion count"
+is_residual = false
+
+[outcomes.pass]
+condition = "control_detected AND n_structure_changed = 0 AND max_runtime_ratio <= 1.10"
+decision = "retire JL002"
+reasoning = "XLA inlines the nested jit"
+is_residual = false
+
+[outcomes.fail]
+condition = "control_detected AND (n_structure_changed > 0 OR max_runtime_ratio > 1.10)"
+decision = "do not retire JL002; report to the owner"
+reasoning = "a nested jit does affect the compiled caller in at least one case"
+is_residual = true
+
+[breakdown]
+unit = "case"
+
+[breakdown.aggregates.max_runtime_ratio]
+direction = "max"
+bound = 1.10
+
+[result_schema]
+backend = "str"
+jax_version = "str"
+n_cases = "int"
+n_structure_changed = "int"
+control_detected = "bool"
+max_runtime_ratio = "float"
+max_runtime_ratio__worst_unit = "str"
+max_runtime_ratio__second = "float"
+max_runtime_ratio__median = "float"
+max_runtime_ratio__n_units = "int"
+max_runtime_ratio__n_over = "int"
