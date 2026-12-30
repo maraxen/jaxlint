@@ -34,7 +34,8 @@ _REPLICATE_RE = re.compile(
 # Copies of a box along an axis, such as ``n_reps_per_dim``: tiles, not replicates.
 _SPATIAL_RE = re.compile(r"rep(?:s|licas?|licates?)?_per_(?:dim|axis|side)", re.IGNORECASE)
 _COLLECTING: frozenset[str] = frozenset(
-    {"append", "concatenate", "stack", "hstack", "vstack", "maximum", "minimum"}
+    {"append", "concat", "concatenate", "stack", "hstack", "vstack", "column_stack"}
+    | {"maximum", "minimum", "add", "logaddexp"}
 )
 _STOPWATCH: frozenset[str] = frozenset({"time.perf_counter", "time.perf_counter_ns"})
 _RESTART_RE = re.compile(r"(?:^|_)n_?(inits?|restarts?)$", re.IGNORECASE)
@@ -562,7 +563,9 @@ def _is_chain(loop: ast.For, aliases: dict[str, str]) -> bool:
         if _is_trivial_callee(call.func) or (parts and parts[0] in _COLLECTING):
             continue
         # Only the operands themselves: ``f(g(s))`` is judged at ``g``.
-        operands = [call.func, *call.args, *(k.value for k in call.keywords)]
+        operands = [*call.args, *(k.value for k in call.keywords)]
+        if ".at[" not in ast.unparse(call.func):  # ``res.at[b].set(v)`` only stores ``v``
+            operands.append(call.func)
         if any(carried & _loaded(operand, aliases) for operand in operands):
             return True
     return _chains_through_array(loop.body)
