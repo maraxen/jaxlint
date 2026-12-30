@@ -135,3 +135,20 @@ Optional helper (same sequence): [`scripts/release_verify.sh`](../scripts/releas
 ## Continuous integration
 
 GitHub Actions (see [`.github/workflows/ci.yml`](https://github.com/maraxen/jaxlint/blob/main/.github/workflows/ci.yml)) runs **Ruff**, **full pytest with coverage** on every PR and push (`lint-test` matrix with **`uv sync --all-groups --extra lsp --extra mcp`**), a dedicated **JAX / HLO** job that installs `jaxlint[hlo]` and runs `pytest -m needs_jax`, and (on pushes to `main`/`master` or docs-touched PRs) Sphinx HTML + linkcheck. On **pull requests**, that docs job runs only when **docs-related paths** change (see the path-globs comment at the top of the workflow file).
+
+## Findings diff on pinned real code
+
+`scripts/corpus_diff.py` shows which jaxlint findings a change adds or removes on three pinned real JAX projects (`scripts/corpus.toml`). The `corpus-diff` job runs it on pull requests and writes the report to the job summary; it posts no comment, and it fails only if a jaxlint run crashes on the head tree.
+
+To run it locally, from the repository root (the first `fetch` needs network):
+
+```bash
+uv run python scripts/corpus_diff.py fetch --corpus scripts/corpus.toml --dest "$TMPDIR/corpus"
+mkdir -p "$TMPDIR/base" && git archive <base-sha> src | tar -x -C "$TMPDIR/base"
+uv run python scripts/corpus_diff.py diff --base "$TMPDIR/base/src" --head src \
+  --corpus scripts/corpus.toml --dest "$TMPDIR/corpus"
+```
+
+Each jaxlint run is a separate process with `--no-doc --format json --jobs 1` and `--config` pointing at an empty file in a temporary directory. The run's cwd is that temporary directory, so neither this repository's `jaxlint.toml` nor the corpus's own configuration changes the result. The tool checks that `import jaxlint` under each tree resolves inside that tree. A finding's identity is (project, rule, path, line, message); a finding with the same rule, path and line but a different message is reported as changed.
+
+To re-pin the corpus, change the `sha` values in `scripts/corpus.toml`, run `fetch` again (a project whose HEAD differs is re-checked out), and re-read the findings the diff shows at the new pin. Labels in `scripts/corpus_labels.toml` name exact paths and lines, so check them after a re-pin.

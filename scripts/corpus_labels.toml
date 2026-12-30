@@ -1,0 +1,61 @@
+# Human verdicts on findings in the pinned corpus (see scripts/corpus.toml).
+#
+# `corpus_diff.py diff` reports, per rule, how many labelled findings HEAD still reports and how
+# many of those are `right`. Labels are matched by project, rule, path and line, and are only as
+# good as the reading behind them. Add a label only after reading the code at the pinned sha.
+
+[[label]]
+rule = "JL003"
+project = "aminx"
+path = "src/aminx/model/laser/joint_decode.py"
+line = 281
+verdict = "wrong"
+note = "short fixed loop, valid unrolling"
+
+[[label]]
+rule = "JL003"
+project = "aminx"
+path = "src/aminx/model/laser/joint_decode.py"
+line = 365
+verdict = "wrong"
+note = "short fixed loop, valid unrolling"
+
+[[label]]
+rule = "JL003"
+project = "aminx"
+path = "src/aminx/model/laser/tied.py"
+line = 417
+verdict = "wrong"
+note = "short fixed loop, valid unrolling"
+
+[[label]]
+rule = "JL003"
+project = "prolix"
+path = "src/prolix/openmm/context.py"
+line = 4865
+verdict = "wrong"
+note = "loop over a static Python sequence of force objects, valid unrolling"
+
+[[label]]
+rule = "JL024"
+project = "aminx"
+path = "src/aminx/training/trainer.py"
+line = 537
+verdict = "right"
+note = "same key as the noise draw on line 506"
+
+[[label]]
+rule = "JL024"
+project = "aminx"
+path = "src/aminx/training/trainer.py"
+line = 538
+verdict = "right"
+note = "same key as the noise draw on line 506"
+
+[[label]]
+rule = "JL024"
+project = "aminx"
+path = "src/aminx/training/trainer.py"
+line = 774
+verdict = "right"
+note = "same key as the timestep draw on line 772"

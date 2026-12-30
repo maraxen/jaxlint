@@ -8,7 +8,11 @@ from jaxlint.core.diagnostic import Severity
 RULES: list[tuple[str, Severity, str]] = [
     ("JL001", Severity.ERROR, "Scatter+gather anti-pattern: `.at[].set()` result immediately subscripted."),
     ("JL002", Severity.WARNING, "Short function has `@jax.jit` — may block fusion if used as helper."),
-    ("JL003", Severity.ERROR, "Python `for`/`while` inside a `@jax.jit` or `@jax.grad` function."),
+    (
+        "JL003",
+        Severity.ERROR,
+        "Python `for`/`while` inside a `@jax.jit` or `@jax.grad` function, except a `for` over at most 16 items fixed in the source.",
+    ),
     ("JL004", Severity.ERROR, "Side effect (`print`/`open`) inside a JAX kernel."),
     (
         "JL005",
@@ -30,12 +34,22 @@ RULES: list[tuple[str, Severity, str]] = [
     ("JL021", Severity.INFO, "Host loop over replicates/resamples — batch the replicate axis."),
     ("JM003", Severity.WARNING, "Large math block with little surrounding prose."),
     ("JL023", Severity.INFO, "Per-iteration host sync on a device value inside a host loop (src/ by default)."),
+    (
+        "JL024",
+        Severity.WARNING,
+        "PRNG key consumed twice: a `jax.random` draw from a key already used, or a draw from one key on every pass of a loop, without a split or fold_in between.",
+    ),
 ]
 
 # rule_id -> what to do after the rule fires. Host-side rules name a measurement step:
 # a static suspect is confirmed or cleared by `xtrax profile` (spec 261016, Workstream 1).
 # Emitted as SARIF ``help`` text; rules without an entry carry no followup.
 RULE_FOLLOWUPS: dict[str, str] = {
+    "JL024": (
+        "Confirm at run time with `jax.config.update(\"jax_debug_key_reuse\", True)` on typed "
+        "keys (`jax.random.key`). Deliberate reuse, such as common random numbers, is suppressed "
+        "with `# jaxlint: ignore[JL024]`."
+    ),
     "JL020": "Confirm with `xtrax profile <entrypoint> --scale-axis <loop axis>`: exec/element >= 0.5 is the host-loop signature (calibrated on CPU: host loops >= 3.0, batched <= 0.13). Fix with jax.vmap (or xtrax ChunkedMap for memory-bounded batches) and test batched == looped output.",
     "JL023": (
         "Confirm with `xtrax profile`: a large untraced wall time relative to device time with "

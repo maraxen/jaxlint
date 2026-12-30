@@ -18,6 +18,7 @@ Configure rules via **`[jaxlint]`** / **`[tool.jaxlint]`** (see [configuration.m
 | JL023 | info | Device value forced to host (`.item()`, `float(x)`, `np.asarray`, `block_until_ready`, ...) inside a host loop; `src/` by default | `tests/fixtures/src/jl023_per_iteration_sync.py` |
 | JL022 | warning | jit-family wrap of a fresh lambda/partial/def inside a loop | `tests/fixtures/jl022_fresh_jit_in_loop.py` |
 | JL021 | info | Host loop over replicates, resamples, restarts or PRNG keys; batch the replicate axis | `tests/fixtures/jl021_bootstrap_loop.py` |
+| JL024 | warning | One `jax.random` key drawn from twice in a scope (second draw or split of a consumed key), or drawn from on every pass of a loop, without a split or fold_in between | `tests/fixtures/jl024_key_reuse.py` |
 | JD001 | error | Public function/class missing docstring | `tests/fixtures/jd001_missing_docstring.py` |
 | JD002 | error | Missing required doc section (`required-sections`) | `tests/fixtures/jd002_missing_parameters.py` |
 | JD003 | warning | Section order disagrees with `section-order` | `tests/fixtures/jd003_section_order.py` |
@@ -32,7 +33,7 @@ Configure rules via **`[jaxlint]`** / **`[tool.jaxlint]`** (see [configuration.m
 Add a comment on the line a diagnostic is reported on:
 
 ```python
-for i in range(3):  # jaxlint: ignore[JL003]
+for i in range(100):  # jaxlint: ignore[JL003]
     x = x + i
 y = x / 2  # jaxlint: ignore[JL012]
 z = x / 3  # jaxlint: ignore            (bare: all rules on this line)
@@ -50,7 +51,7 @@ z = x / 3  # jaxlint: ignore            (bare: all rules on this line)
 |----|-------------|
 | JL001 | Scatter+gather anti-pattern: `.at[].set()` on an existing array (a name or attribute such as `self.h`, not a call like `jnp.empty(n)` or a subscripted base), then an immediate subscript read of the result in the next statement (for a compound statement, its header) or the same expression. |
 | JL002 | Short function has `@jax.jit` — may block fusion if used repeatedly as an inner helper. |
-| JL003 | Python `for`/`while` traced inside JAX transforms without `scan`/structured loops. |
+| JL003 | Python `for`/`while` traced inside JAX transforms without `scan`/structured loops. A `for` over at most 16 items fixed in the source (`range(3)`, a literal tuple or list, `enumerate` or `zip` of those) is not flagged; it unrolls at trace time. Each loop is judged alone, so nested short loops can still unroll to many steps. |
 | JL004 | Side effects (`print`, `open`, …) referenced inside kernels. |
 | JL005 | Shape introspection (`x.shape`, `jnp.shape`) breaks polymorphism unless carefully justified. |
 | JL010 | `float64` doubles memory and slows many GPU kernels versus `float32`/`bfloat16`. |
@@ -59,6 +60,7 @@ z = x / 3  # jaxlint: ignore            (bare: all rules on this line)
 | JL020 | Host loop dispatches a jitted function or `jnp` op per element and collects results; batch with `jax.vmap`. Local jit names only; loops with carries or timing calls are exempt. |
 | JL023 | Each iteration of a host-side loop blocks on a device-to-host transfer. Keep values on device and transfer once after the loop. Benchmark loops that time with `time.perf_counter` / `timeit` are skipped. |
 | JL022 | A jit-family wrap (`jax.jit`, `eqx.filter_jit`, ...) of a callable created per iteration (lambda, `partial`, nested `def`) retraces every iteration. Fires only when the callable depends on nothing loop-varying. |
+| JL024 | A `jax.random` key (a plain name) is passed to `jax.random.split` or to a sampler after a previous split or sampler already consumed it in the same scope, or to either of them on every pass of a loop, with no rebinding in between. Each function, lambda, class body and the module body is its own scope. `fold_in`, `key`, `clone` and non-`jax.random` functions do not count, and neither does a draw that a loop reaches only while its target equals one fixed value (`if i == 0:`, `if name != "a": continue`); the items are assumed to be distinct. Deliberate reuse, such as common random numbers, is suppressed with `# jaxlint: ignore[JL024]`. Confirm at run time with `jax_debug_key_reuse` on typed keys. |
 | JL021 | Host-side loop over replicates/resamples (bootstrap, permutation, seeds) that accumulates per-iteration results; batch the replicate axis (`jax.vmap` / batched NumPy) and confirm with `xtrax profile`. Three further signals: restart loops (`n_init`, `n_inits`, `n_restarts`, not `n_initial`); loops over `jax.random.split` keys (directly, inline, or as an argument of `enumerate`/`zip`); `range(...)` loops with `keys[i]` in a call argument, where `keys` is split-derived or a `keys`/`subkeys`/`*_keys` parameter in a module that imports JAX. Restart and key loops are skipped when they carry state: an iteration reads a name before setting it, and the body sets that name, or it reads an array at an index it does not store (`x[i + 1] = f(keys[i], x[i])`). Advancing a key with `split` or `fold_in`, a running total read only after the loop, and `if loss < best: best = loss` do not count; `best = min(best, loss)` does, so that loop is not flagged. Key loops are skipped inside `__init__` and `__post_init__`. Loops in JIT or GRAD kernels are always skipped. |
 | JD001 | Public API should document intent; private names (`_*`) ignored except dunders. |
 | JD002 | Enforces `required-sections`, including special cases like Pseudocode/Hardware Notes. |

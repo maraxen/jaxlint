@@ -7,6 +7,6 @@ import jax
 @jax.jit
 def _loops(x):
     s = 0
-    for _ in range(3):
+    for _ in range(100):
         s = s + x
     return s

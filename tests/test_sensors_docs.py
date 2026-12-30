@@ -44,6 +44,7 @@ def test_jm001_unterminated_block(fixtures_dir: Path) -> None:
         ("jl010_float64.py", "JL010"),
         ("jl011_sharding_spec.py", "JL011"),
         ("jl012_div_jit.py", "JL012"),
+        ("jl024_key_reuse.py", "JL024"),
     ],
 )
 def test_perf_rule_fixtures(fixtures_dir: Path, filename: str, rule_id: str) -> None:
@@ -121,6 +122,7 @@ def test_jm003_large_math_fixture(fixtures_dir: Path) -> None:
         ("jl012_safe_divisor_no_flag.py", "JL012"),
         ("jl005_shape_to_op_no_flag.py", "JL005"),
         ("jl010_host_side_no_flag.py", "JL010"),
+        ("jl024_no_flag.py", "JL024"),
     ],
 )
 def test_false_positive_fixtures_emit_no_diagnostic(

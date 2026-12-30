@@ -1,0 +1,22 @@
+# Pinned real-world JAX code for `scripts/corpus_diff.py`.
+#
+# Each project is fetched at exactly `sha` (shallow). Re-pin by changing `sha` and
+# re-running `corpus_diff.py fetch`; see docs/contributing.md ("Findings diff on pinned code").
+
+[[project]]
+name = "aminx"
+repo = "maraxen/aminx"
+sha = "75df276d22379a576f9c3b2fc93ad4c288dacaf9"
+path = "src"
+
+[[project]]
+name = "prolix"
+repo = "maraxen/prolix"
+sha = "58cc48ff39307ceec770ecb9c0fe2f4f6eaf3229"
+path = "src"
+
+[[project]]
+name = "xtrax"
+repo = "maraxen/xtrax"
+sha = "02bacb51a163fe01627d1b4d33d26858b23168ba"
+path = "src"
