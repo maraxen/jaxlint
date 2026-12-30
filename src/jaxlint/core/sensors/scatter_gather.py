@@ -16,21 +16,24 @@ def scatter_gather_diagnostics(tree: ast.Module, path: Path) -> list[Diagnostic]
     return warnings
 
 
-# Statements whose bodies are not searched for an immediate read (issue #26).
-_COMPOUND_STMTS: tuple[type[ast.stmt], ...] = (
-    ast.FunctionDef,
-    ast.AsyncFunctionDef,
-    ast.ClassDef,
-    ast.If,
-    ast.For,
-    ast.AsyncFor,
-    ast.While,
-    ast.With,
-    ast.AsyncWith,
-    ast.Try,
-    ast.TryStar,
-    ast.Match,
-)
+def _read_roots(stmt: ast.stmt) -> list[ast.AST]:
+    """Parts of ``stmt`` that run right away: all of a simple statement, or a compound header.
+
+    Bodies of compound statements and of nested functions and classes are not searched (issue #26).
+    """
+    if isinstance(stmt, (ast.If, ast.While)):
+        return [stmt.test]
+    if isinstance(stmt, (ast.For, ast.AsyncFor)):
+        return [stmt.iter]
+    if isinstance(stmt, (ast.With, ast.AsyncWith)):
+        return [item.context_expr for item in stmt.items]
+    if isinstance(stmt, ast.Match):
+        return [stmt.subject]
+    if isinstance(
+        stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Try, ast.TryStar)
+    ):
+        return []
+    return [stmt]
 
 
 def _is_existing_array_ref(node: ast.expr) -> bool:
@@ -44,16 +47,6 @@ class ScatterGatherVisitor(ast.NodeVisitor):
     def __init__(self, path: Path):
         self.path = path
         self.diagnostics: list[Diagnostic] = []
-
-    def _is_at_set(self, node: ast.AST) -> bool:
-        return (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "set"
-            and isinstance(node.func.value, ast.Subscript)
-            and isinstance(node.func.value.value, ast.Attribute)
-            and node.func.value.value.attr == "at"
-        )
 
     def _at_set_base(self, node: ast.expr) -> str | None:
         """Return the unparsed base of ``BASE.at[...].set(...)``, or None.
@@ -81,8 +74,8 @@ class ScatterGatherVisitor(ast.NodeVisitor):
     def _immediate_read(self, node: ast.stmt, names: set[str]) -> str | None:
         """Return the target name read by the statement right after ``node``, if any.
 
-        Only the immediately next statement in the same block counts. A compound
-        statement (def, if, for, ...) is not searched, and ``y.at[k]`` is not a read.
+        Only the immediately next statement in the same block counts; for a compound
+        statement, only its header (``if y[0] > 0:``). ``y.at[k]`` is not a read.
         """
         parent_body = getattr(node, "_parent_body", None)
         if parent_body is None or not names:
@@ -91,9 +84,7 @@ class ScatterGatherVisitor(ast.NodeVisitor):
         if idx is None or idx + 1 >= len(parent_body):
             return None
         nxt = parent_body[idx + 1]
-        if isinstance(nxt, _COMPOUND_STMTS):
-            return None
-        for child in ast.walk(nxt):
+        for child in (n for root in _read_roots(nxt) for n in ast.walk(root)):
             if (
                 isinstance(child, ast.Subscript)
                 and isinstance(child.ctx, ast.Load)

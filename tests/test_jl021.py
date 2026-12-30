@@ -596,3 +596,68 @@ def test_key_axis_no_flag_fixture_is_clean(fixtures_dir: Path) -> None:
         [p], cfg=LintConfig(select=frozenset(["JL"])), perf=True, doc=False, mathjx=False
     )
     assert [d for d in diags if d.rule_id == "JL021"] == []
+
+
+_CARRY_HEAD = (
+    "import jax\nimport numpy as np\ndef f(k, n, step, state, fit, m, data):\n    out = []\n"
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # two-line carry: the usual training step
+        "        new_state, loss = step(state, key)\n        state = new_state\n"
+        "        out.append(loss)\n",
+        # carry through arithmetic, not through a call
+        "        state = 0.9 * state + jax.random.normal(key)\n        out.append(state)\n",
+        # conditional first write does not hide the carry
+        "        if state is None:\n            state = fit(key)\n"
+        "        state = step(state, key)\n        out.append(state)\n",
+        # attribute state
+        "        m.params = step(m.params, key)\n        out.append(m.loss)\n",
+        # running sum that is read back
+        "        state += fit(key)\n        out.append(state)\n",
+        # early stopping against the previous value
+        "        loss = fit(key)\n        out.append(loss)\n"
+        "        if abs(loss - state) < 1e-3:\n            break\n        state = loss\n",
+    ],
+)
+def test_carried_state_shapes_are_silent(body: str) -> None:
+    src = _CARRY_HEAD + "    for key in jax.random.split(k, n):\n" + body + "    return out\n"
+    assert _lines(src) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # rebinding a value made in this iteration is not a carry
+        "        x = fit(key)\n        x = np.asarray(x)\n        out.append(x)\n",
+        # values made and used inside a nested loop
+        "        for d in data:\n            q = fit(d, key)\n            out.append(step(q))\n",
+        # a sum that is only read after the loop
+        "        state += fit(key)\n        out.append(fit(key))\n",
+        # keeping the best of independent runs
+        "        loss = fit(key)\n        out.append(loss)\n"
+        "        if loss < state:\n            state = loss\n",
+        # both branches set the value first
+        "        if m:\n            x = fit(key)\n        else:\n            x = step(key)\n"
+        "        out.append(x)\n",
+    ],
+)
+def test_independent_iterations_still_flag(body: str) -> None:
+    src = _CARRY_HEAD + "    for key in jax.random.split(k, n):\n" + body + "    return out\n"
+    assert _lines(src) == [5]
+
+
+def test_zip_over_split_keys_flags() -> None:
+    src = (
+        "import jax\n"
+        "def f(k, n, xs, fit):\n"
+        "    keys = jax.random.split(k, n)\n"
+        "    out = []\n"
+        "    for x, key in zip(xs, keys):\n"
+        "        out.append(fit(x, key))\n"
+        "    return out\n"
+    )
+    assert _lines(src) == [5]

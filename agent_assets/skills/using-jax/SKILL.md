@@ -352,7 +352,7 @@ x = jnp.array([1.0, 2.0, 3.0])  # Now uses float64 instead of float32
 
 ## Out of Memory After Many Calls: Check for an Un-jitted Equinox Call
 
-If a long loop runs out of GPU memory only after many iterations, and no single call is too large, look first for an `eqx.Module` called without `@eqx.filter_jit`. An un-jitted forward pass runs op by op, so each call allocates and frees many small buffers. Mixed with jitted calls that need large contiguous blocks, this can fragment GPU memory until an allocation fails.
+If a long loop runs out of GPU memory only after many iterations, and no single call is too large, look first for an `eqx.Module` called eagerly, outside any `eqx.filter_jit` or `jax.jit`. An un-jitted forward pass runs op by op, so each call allocates and frees many small buffers. Mixed with jitted calls that need large contiguous blocks, this can fragment GPU memory until an allocation fails.
 
 ```python
 # Suspect: eager forward pass next to a jitted step

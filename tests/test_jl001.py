@@ -102,3 +102,24 @@ def test_read_inside_directly_following_def_does_not_fire() -> None:
 )
 def test_call_subscript_and_chained_bases_do_not_fire(src: str) -> None:
     assert _jl001(src) == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "if y[0] > 0:\n        pass",
+        "while y[0] > 0:\n        break",
+        "for a in y[w]:\n        pass",
+        "with ctx(y[0]):\n        pass",
+    ],
+)
+def test_read_in_next_compound_header_fires(stmt: str) -> None:
+    src = f"def f(h, i, v, w, ctx):\n    y = h.at[i].set(v)\n    {stmt}\n"
+    assert len(_jl001(src)) == 1
+
+
+@pytest.mark.unit
+def test_read_only_in_next_compound_body_does_not_fire() -> None:
+    src = "def f(h, i, v, c):\n    y = h.at[i].set(v)\n    if c:\n        return y[0]\n"
+    assert _jl001(src) == []

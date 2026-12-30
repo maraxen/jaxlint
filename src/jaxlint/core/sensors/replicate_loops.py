@@ -9,8 +9,8 @@ signals add recall for loops the name rule misses (one diagnostic per loop, seve
 - S3 indexing keys: ``range(...)`` with a single-name target ``i`` and ``K[i]`` in a call argument,
   where ``K`` is split-derived, or a ``keys``-like parameter in a module that imports JAX.
 
-Guards for S1-S3: a carried-state loop (a body name is assigned from a call that takes it, or is
-the receiver of a method call; ``jax.random.split`` and ``fold_in`` are ignored) is skipped; S2 and
+Guards for S1-S3: a loop that carries state (an iteration reads a name before setting it, and the
+body sets that name; advancing a key with ``split`` or ``fold_in`` does not count) is skipped; S2 and
 S3 do not apply inside ``__init__`` or ``__post_init__``. Loops inside a JIT/GRAD kernel are
 skipped.
 """
@@ -325,18 +325,14 @@ def _message(flag: _Flag, call: ast.Call) -> str:
     )
 
 
-def _assignments(node: ast.AST, nested: bool) -> Iterator[tuple[_BindStmt, bool]]:
-    """Assign/AnnAssign/AugAssign statements under ``node``, skipping nested defs and classes.
-
-    Each is yielded with whether it sits inside a ``for``/``while`` below ``node``.
-    """
+def _assignments(node: ast.AST) -> Iterator[_BindStmt]:
+    """Assign/AnnAssign/AugAssign statements under ``node``, skipping nested defs and classes."""
     for child in ast.iter_child_nodes(node):
         if isinstance(child, _SCOPE_NODES):
             continue
         if isinstance(child, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
-            yield child, nested
-        loop_below = isinstance(child, (ast.For, ast.AsyncFor, ast.While))
-        yield from _assignments(child, nested or loop_below)
+            yield child
+        yield from _assignments(child)
 
 
 def _bound(target: ast.expr, split: bool) -> list[tuple[str, bool]]:
@@ -353,11 +349,6 @@ def _bound(target: ast.expr, split: bool) -> list[tuple[str, bool]]:
     return []
 
 
-def _bound_names(stmt: _BindStmt) -> set[str]:
-    targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
-    return {name for target in targets for name, _ in _bound(target, False)}
-
-
 def _is_split_call(value: ast.expr, aliases: dict[str, str]) -> bool:
     return isinstance(value, ast.Call) and resolve_dotted(value.func, aliases) == _SPLIT
 
@@ -367,7 +358,7 @@ def _scope_of(
 ) -> _Scope:
     """Bindings in ``node``'s own body (nested defs excluded) and its parameter names."""
     bindings: list[_Binding] = []
-    for stmt, _nested in _assignments(node, nested=False):
+    for stmt in _assignments(node):
         if stmt.value is None:
             continue
         is_plain = isinstance(stmt, (ast.Assign, ast.AnnAssign))
@@ -383,47 +374,129 @@ def _scope_of(
     return _Scope(tuple(sorted(bindings)), params)
 
 
-def _root_name(expr: ast.expr) -> str | None:
-    """Name at the root of an Attribute/Subscript/Starred chain, else None."""
-    node = expr
-    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Starred)):
-        node = node.value
-    return node.id if isinstance(node, ast.Name) else None
+def _loaded(expr: ast.AST, aliases: dict[str, str]) -> set[str]:
+    """Names and dotted attributes that ``expr`` reads.
 
-
-def _carried_names(stmt: _BindStmt, aliases: dict[str, str]) -> set[str]:
-    """Bound names that the statement's value passes to a call, as an argument or receiver."""
-    if stmt.value is None:
-        return set()
-    used: set[str] = set()
-    for node in ast.walk(stmt.value):
-        if not isinstance(node, ast.Call) or resolve_dotted(node.func, aliases) in _KEY_OPS:
+    Arguments of ``split`` and ``fold_in`` are left out (advancing a key is not carried state), and
+    so are names bound inside ``expr`` by a lambda or comprehension.
+    """
+    loads: set[str] = set()
+    local: set[str] = set()
+    stack: list[ast.AST] = [expr]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Call) and resolve_dotted(node.func, aliases) in _KEY_OPS:
             continue
-        operands: list[ast.expr] = [*node.args, *(kw.value for kw in node.keywords)]
-        if isinstance(node.func, ast.Attribute):
-            operands.append(node.func.value)
-        used.update(name for name in map(_root_name, operands) if name is not None)
-    return _bound_names(stmt) & used
+        if isinstance(node, ast.arg):
+            local.add(node.arg)
+        elif isinstance(node, ast.Name):
+            (loads if isinstance(node.ctx, ast.Load) else local).add(node.id)
+        elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+            loads.add(ast.unparse(node))
+        stack.extend(ast.iter_child_nodes(node))
+    return loads - local
+
+
+def _stored(target: ast.expr) -> set[str]:
+    """Names and dotted attributes that ``target`` binds; subscript stores bind nothing."""
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return {name for elt in target.elts for name in _stored(elt)}
+    if isinstance(target, ast.Starred):
+        return _stored(target.value)
+    if isinstance(target, (ast.Name, ast.Attribute)):
+        return {ast.unparse(target)}
+    return set()
+
+
+class _IterationReads:
+    """Names one loop iteration reads before setting them, and names it sets at all."""
+
+    def __init__(self, aliases: dict[str, str]):
+        self.aliases = aliases
+        self.early: set[str] = set()
+        self.bound: set[str] = set()
+
+    def _read(self, expr: ast.AST | None, defined: set[str]) -> None:
+        if expr is not None:
+            self.early |= _loaded(expr, self.aliases) - defined
+
+    def _bind(self, target: ast.expr, defined: set[str]) -> None:
+        names = _stored(target)
+        self.bound |= names
+        defined |= names
+
+    def block(self, stmts: list[ast.stmt], defined: set[str]) -> None:
+        """Walk ``stmts`` in order; ``defined`` gains the names that are certainly set."""
+        for stmt in stmts:
+            self._statement(stmt, defined)
+
+    def _statement(self, stmt: ast.stmt, defined: set[str]) -> None:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.add(stmt.name)
+        elif isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            self._read(stmt.value, defined)
+            if stmt.value is not None:
+                for target in stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]:
+                    self._bind(target, defined)
+        elif isinstance(stmt, ast.AugAssign):
+            # ``total += v`` alone is a reduction; it carries only if ``total`` is read elsewhere.
+            self._read(stmt.value, defined)
+            self.bound |= _stored(stmt.target)
+        elif isinstance(stmt, ast.If):
+            # ``if loss < best: best = loss`` picks among independent runs; a test that can end
+            # the loop depends on earlier iterations.
+            if _can_exit(stmt):
+                self._read(stmt.test, defined)
+            then, other = set(defined), set(defined)
+            self.block(stmt.body, then)
+            self.block(stmt.orelse, other)
+            defined |= then & other
+        elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+            self._read(stmt.iter, defined)
+            inner = set(defined)
+            self._bind(stmt.target, inner)
+            self.block(stmt.body, inner)
+            self.block(stmt.orelse, set(defined))
+        elif isinstance(stmt, ast.While):
+            self._read(stmt.test, defined)
+            self.block(stmt.body, set(defined))
+            self.block(stmt.orelse, set(defined))
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            for item in stmt.items:
+                self._read(item.context_expr, defined)
+                if item.optional_vars is not None:
+                    self._bind(item.optional_vars, defined)
+            self.block(stmt.body, defined)
+        elif isinstance(stmt, (ast.Try, ast.TryStar)):
+            before = set(defined)
+            self.block(stmt.body, defined)
+            for handler in stmt.handlers:
+                self.block(handler.body, set(before))
+            self.block(stmt.orelse, defined)
+            self.block(stmt.finalbody, defined)
+        elif isinstance(stmt, ast.Match):
+            self._read(stmt.subject, defined)
+            for case in stmt.cases:
+                self.block(case.body, set(defined))
+        else:
+            self._read(stmt, defined)
+
+
+def _can_exit(stmt: ast.If) -> bool:
+    exits = (ast.Break, ast.Return, ast.Raise)
+    return any(
+        isinstance(n, exits)
+        for branch in (stmt.body, stmt.orelse)
+        for s in branch
+        for n in ast.walk(s)
+    )
 
 
 def _carries_state(loop: ast.For, aliases: dict[str, str]) -> bool:
-    """True when a body name is carried from one iteration to the next.
-
-    A carry is a name assigned from a call that takes it (or is its receiver). An assignment in
-    a nested loop counts unless the loop body also assigns that name directly.
-    """
-    stmts = list(_assignments(loop, nested=False))
-    direct: set[str] = set()
-    for stmt, nested in stmts:
-        if not nested:
-            direct |= _bound_names(stmt)
-    for stmt, nested in stmts:
-        carried = _carried_names(stmt, aliases)
-        if not nested and carried:
-            return True
-        if nested and carried - direct:
-            return True
-    return False
+    """True when an iteration reads a value that an earlier iteration set."""
+    reads = _IterationReads(aliases)
+    reads.block(loop.body, _stored(loop.target))
+    return bool(reads.early & reads.bound)
 
 
 def _indexed_names(body: list[ast.stmt], index: str) -> list[str]:
