@@ -133,6 +133,7 @@ JAX has no global random state; generate keys explicitly with `jax.random.key()`
 - Split before using: `key, subkey = jax.random.split(key)`.
 - Never reuse a key in the same computation.
 - For batch parallelism, use `jax.vmap` with key splitting.
+- jaxlint JL024 flags a key drawn from twice in one scope, or drawn from on every pass of a loop, without a split in between. Deliberate reuse is marked `# jaxlint: ignore[JL024]`.
 
 **Example:**
 ```python
