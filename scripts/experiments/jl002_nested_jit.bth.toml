@@ -3,23 +3,29 @@ hypothesis = "On CPU, jax.jit on a small helper changes neither the number of fu
 stage_name = "validation"
 novel = true
 
-# An untracked look on 2026-12-30 already covered two_calls, scan, grad and vmap in a similar form.
-# The other five cases, the 10% bound and the control were chosen before being run.
+# History, written before the second run.
+# - An untracked look on 2026-12-30 covered two_calls, scan, grad and vmap in a similar form.
+# - Run 4b8d334e (2026-12-30) recorded instrument_failed. Its control, an optimization barrier, does
+#   not block fusion on CPU. It showed 0 of 9 structures changed, and runtime ratios of 0.88 to 1.16
+#   (one case above 1.10) on a machine at a load of about 100.
+# Changed since: the control, a plain-against-plain noise check, and the fastest run instead of the
+# median, with smaller arrays and more repeats. The cases and the 10% bound are as first registered.
+# Only an instrument_failed run may be repeated.
 
 [outcomes.instrument_failed]
-condition = "NOT control_detected"
-decision = "fix the measurement; conclude nothing"
-reasoning = "a barrier that blocks fusion must change the fusion count"
+condition = "n_control_detected < n_cases OR noise_ratio > 1.05"
+decision = "fix the measurement or wait for a quieter machine; conclude nothing"
+reasoning = "a call that XLA must keep has to show up in every case, and identical code has to time the same"
 is_residual = false
 
 [outcomes.pass]
-condition = "control_detected AND n_structure_changed = 0 AND max_runtime_ratio <= 1.10"
+condition = "n_control_detected >= n_cases AND noise_ratio <= 1.05 AND n_structure_changed = 0 AND max_runtime_ratio <= 1.10"
 decision = "retire JL002"
 reasoning = "XLA inlines the nested jit"
 is_residual = false
 
 [outcomes.fail]
-condition = "control_detected AND (n_structure_changed > 0 OR max_runtime_ratio > 1.10)"
+condition = "n_control_detected >= n_cases AND noise_ratio <= 1.05 AND (n_structure_changed > 0 OR max_runtime_ratio > 1.10)"
 decision = "do not retire JL002; report to the owner"
 reasoning = "a nested jit does affect the compiled caller in at least one case"
 is_residual = true
@@ -36,7 +42,8 @@ backend = "str"
 jax_version = "str"
 n_cases = "int"
 n_structure_changed = "int"
-control_detected = "bool"
+n_control_detected = "int"
+noise_ratio = "float"
 max_runtime_ratio = "float"
 max_runtime_ratio__worst_unit = "str"
 max_runtime_ratio__second = "float"
