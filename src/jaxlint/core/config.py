@@ -16,7 +16,7 @@ import tomllib
 from typing import Any, NoReturn
 
 from jaxlint.core.diagnostic import Diagnostic, Severity
-from jaxlint.core.rules import KNOWN_RULE_IDS
+from jaxlint.core.rules import KNOWN_RULE_IDS, RETIRED_RULE_IDS
 
 DEFAULT_REQUIRED_SECTIONS = ("Parameters", "Returns")
 SECTION_ORDER_DEFAULT = ("Parameters", "Returns", "Raises", "Examples", "Pseudocode", "Hardware Notes")
@@ -125,7 +125,7 @@ def _parse_severity_value(
 
 def _validate_severity_override_keys(keys: list[str], *, path: Path, section_label: str) -> None:
     for key in keys:
-        if not any(pattern_matches(rule_id, key) for rule_id in KNOWN_RULE_IDS):
+        if not any(pattern_matches(rule_id, key) for rule_id in KNOWN_RULE_IDS | RETIRED_RULE_IDS):
             msg = (
                 f"{path}: {section_label} severity-overrides key {key!r} "
                 "does not match any known rule id"

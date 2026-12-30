@@ -37,7 +37,6 @@ def test_jm001_unterminated_block(fixtures_dir: Path) -> None:
 @pytest.mark.parametrize(
     ("filename", "rule_id"),
     [
-        ("jl002_short_jit.py", "JL002"),
         ("jl003_loop_kernel.py", "JL003"),
         ("jl004_side_effect.py", "JL004"),
         ("jl005_shape_in_kernel.py", "JL005"),

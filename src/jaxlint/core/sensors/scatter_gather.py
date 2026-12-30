@@ -1,4 +1,4 @@
-"""JL001 scatter+gather, JL002 short @jax.jit helper."""
+"""JL001 scatter+gather."""
 
 from __future__ import annotations
 
@@ -152,30 +152,3 @@ class ScatterGatherVisitor(ast.NodeVisitor):
                     Diagnostic("JL001", Severity.ERROR, msg, self.path, node.lineno)
                 )
         self.generic_visit(node)
-
-    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        has_jit = any(self._decorator_is_jit(d) for d in node.decorator_list)
-        if has_jit:
-            body_stmts = [n for n in ast.walk(node) if isinstance(n, ast.stmt)]
-            if len(body_stmts) < 15:
-                self.diagnostics.append(
-                    Diagnostic(
-                        "JL002",
-                        Severity.WARNING,
-                        f"`{node.name}` has `@jax.jit` and looks like a short helper — "
-                        "may prevent XLA fusion; remove JIT from helpers.",
-                        self.path,
-                        node.lineno,
-                    )
-                )
-        self.generic_visit(node)
-
-    @staticmethod
-    def _decorator_is_jit(d: ast.AST) -> bool:
-        if isinstance(d, ast.Attribute) and d.attr == "jit":
-            return True
-        return (
-            isinstance(d, ast.Call)
-            and isinstance(d.func, ast.Attribute)
-            and d.func.attr == "jit"
-        )

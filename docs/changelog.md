@@ -2,6 +2,19 @@
 
 Notable changes to jaxlint are listed here. Versions match the `version` field in [`pyproject.toml`](https://github.com/maraxen/jaxlint/blob/main/pyproject.toml) at release time.
 
+## 0.6.0
+
+**A setting of the wrong type is now an error.** `check`, `doc` and `score` exit with code 2 and name the file and key. Until now `strict-shapes = "no"` counted as true, and `ignore = "JL012"` ignored every rule. If your config holds such a value, the upgrade will tell you.
+
+- **Settings:** a single string where a list is expected is a one-entry list (`ignore = "JL012"`), and an empty string is an empty list. Invalid TOML is reported with the file name instead of a traceback. In `per-file-ignores`, a glob set to `""` now ignores nothing; it used to ignore everything.
+- **MCP:** `jaxlint_check` returns the error code `invalid_config` for such a file. The edit hook and the editor keep running and report no findings.
+- **JL002 is retired** and never fires. It said that `@jax.jit` on a short helper can block fusion, but XLA inlines the nested call. Settings and inline comments that name it stay valid. See [Retired rules](rules.md#retired-rules) for what was and was not tested.
+- **JL012** recognises a guarded divisor: `x + eps`, its square root, `jnp.maximum(x, eps)`, `jnp.clip(x, 1e-6)`, `jnp.where(ok, x, 1.0)` and nonzero constants, directly or through a name. Division by a plain variable still warns. A name that is reassigned to an unguarded value in a branch or loop now warns too.
+- **JL021:** the rule that goes by names (`n_samples`, `n_boot`) skips chains (`state = step(state)`), loops that read a stopwatch, and spatial counts such as `n_reps_per_dim`.
+- **JL023:** a shape read with `jnp.shape(x)` is not a device value, and `self.a, self.b = jnp.split(x, 2)` no longer marks every attribute of `self` as one.
+
+On three real JAX projects, findings at default settings go from 102 to 61.
+
 ## 0.5.0
 
 **`jaxlint check` now runs fewer rules by default.** To get the 0.4.5 rule set back, set `select = ["JL", "JL005", "JD", "JM"]`. If your CI relies on docstring findings, do this before you upgrade: without it they stop being reported and nothing fails.

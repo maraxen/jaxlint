@@ -40,3 +40,9 @@ Expected on the corpus: 102 to about 60. JL002 30 to 0, JL012 11 to about 5, JL0
 - Debt 2277 (more loops that should be batched): after JL021 is precise.
 - Debt 2275 (scan on inference-only paths): its reason was not reproduced.
 - Backlog 7595 (functions traced by a call): deferred with numbers.
+
+## Outcome (2026-12-30)
+
+- **JL002.** The registered check recorded `instrument_failed` three times. The first control did not block fusion; after that was fixed, identical code still timed 22-26% apart on a loaded machine. Structure: 0 of 9 cases changed in all three runs, and the new control was detected in 9 of 9 (runs 2 and 3). An unregistered comparison found the same operations in 8 of 9 cases; `grad` has one extra multiply. The owner was shown this and chose to retire the rule on the structural evidence.
+- **Corpus.** 102 findings to 61. Eleven besides JL002 disappeared; each was read and was wrong.
+- **JL023, `xtrax/testing/lanes.py:574`** stays flagged. The plan called it a SciPy result, but the file imports `jax.scipy.stats`, so it does sync every iteration.

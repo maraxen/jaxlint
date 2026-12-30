@@ -36,7 +36,7 @@ def _project(root: Path, config: str = "", name: str = "pyproject.toml") -> Path
 
 
 def _ids(rule_ids: list[str]) -> set[str]:
-    return set(rule_ids) - {"JL002"}  # the snippet is also a short jitted helper
+    return set(rule_ids)
 
 
 def _check(*args: str) -> tuple[set[str], str, int]:
@@ -359,3 +359,17 @@ def test_edit_hook_survives_a_broken_config(
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
     assert edit_hook.main() == 0
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.unit
+def test_settings_may_still_name_a_retired_rule(tmp_path: Path) -> None:
+    config = (
+        '[jaxlint]\nselect = ["JL002", "JL003"]\nignore = ["JL002"]\n'
+        '[jaxlint.severity-overrides]\nJL002 = "error"\n'
+        '[jaxlint.per-file-ignores]\n"src/**" = ["JL002"]\n'
+    )
+    mod = _project(tmp_path, config, "jaxlint.toml")
+    mod.write_text("import jax\n\n\n@jax.jit\ndef f(x):  # jaxlint: ignore[JL002]\n    return x\n")
+    r = runner.invoke(app, ["check", str(mod), "--config", str(tmp_path)])
+    assert r.exit_code == 0 and "JL002" not in r.stdout and r.stderr == ""
+    assert "JL002" not in runner.invoke(app, ["rules"]).stdout

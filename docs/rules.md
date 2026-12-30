@@ -7,7 +7,6 @@ Configure rules via **`[jaxlint]`** / **`[tool.jaxlint]`** (see [configuration.m
 | ID | Severity | When it fires | Example fixture |
 |----|----------|----------------|----------------|
 | JL001 | error | `.at[].set()` on an existing array, read by subscript in the immediately next statement (or the same expression) | `tests/fixtures/jl001_scatter_gather.py` |
-| JL002 | warning | `@jax.jit` on a very small helper body | `tests/fixtures/jl002_short_jit.py` |
 | JL003 | error | Python `for`/`while` inside `@jax.jit` / `@jax.grad` | `tests/fixtures/jl003_loop_kernel.py` |
 | JL004 | error | `print`/`open`-style side effects in a kernel | `tests/fixtures/jl004_side_effect.py` |
 | JL005 | off / error* | `.shape` / `jnp.shape` inside kernel; off by default, *an error with `strict-shapes`, a warning when `select` names `JL005` | `tests/fixtures/jl005_shape_in_kernel.py` |
@@ -50,7 +49,6 @@ z = x / 3  # jaxlint: ignore            (bare: all rules on this line)
 | ID | Description |
 |----|-------------|
 | JL001 | Scatter+gather anti-pattern: `.at[].set()` on an existing array (a name or attribute such as `self.h`, not a call like `jnp.empty(n)` or a subscripted base), then an immediate subscript read of the result in the next statement (for a compound statement, its header) or the same expression. |
-| JL002 | Short function has `@jax.jit` — may block fusion if used repeatedly as an inner helper. |
 | JL003 | Python `for`/`while` traced inside JAX transforms without `scan`/structured loops. A `for` over at most 16 items fixed in the source (`range(3)`, a literal tuple or list, `enumerate` or `zip` of those) is not flagged; it unrolls at trace time. Each loop is judged alone, so nested short loops can still unroll to many steps. |
 | JL004 | Side effects (`print`, `open`, …) referenced inside kernels. |
 | JL005 | Shape introspection (`x.shape`, `jnp.shape`) can break shape polymorphism. Off by default, because under `jit` a shape is static and reading it is normal; turn it on for code exported with symbolic shapes. |
@@ -70,3 +68,11 @@ z = x / 3  # jaxlint: ignore            (bare: all rules on this line)
 | JM001 | Stray `$`/`$$` delimiters confuse MathJax renderers and readers. |
 | JM002 | Structural LaTeX issues (balanced braces/environments/macros such as `\frac`). |
 | JM003 | Very large display math compared to explanatory prose hurts readability/scannability. |
+
+## Retired rules
+
+A retired rule never fires. Its ID stays valid in the config and in inline comments, so nothing breaks when you upgrade.
+
+| ID | Retired in | Why |
+|----|------------|-----|
+| JL002 | 0.6.0 | It said that `@jax.jit` on a short helper can block fusion. It does not: XLA inlines the nested call. On CPU (JAX 0.10.0), nine kinds of caller compiled to the same number of fusions and calls with and without the inner `jit`, while a call that XLA was told not to inline did split the fusion (`scripts/experiments/jl002_nested_jit.py`). The timing half of that check was inconclusive on a busy machine, and GPU was not tested. |

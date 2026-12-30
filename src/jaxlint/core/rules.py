@@ -7,7 +7,6 @@ from jaxlint.core.diagnostic import Severity
 # (rule_id, severity, short description)
 RULES: list[tuple[str, Severity, str]] = [
     ("JL001", Severity.ERROR, "Scatter+gather anti-pattern: `.at[].set()` result immediately subscripted."),
-    ("JL002", Severity.WARNING, "Short function has `@jax.jit` — may block fusion if used as helper."),
     (
         "JL003",
         Severity.ERROR,
@@ -61,6 +60,11 @@ RULE_FOLLOWUPS: dict[str, str] = {
 }
 
 KNOWN_RULE_IDS: frozenset[str] = frozenset(rule_id for rule_id, _, _ in RULES)
+
+# Rules that no longer exist. They never fire, but settings that name them stay valid.
+# JL002 (0.6.0): said `@jax.jit` on a short helper blocks fusion. XLA inlines a nested jit; see
+# scripts/experiments/jl002_nested_jit.py.
+RETIRED_RULE_IDS: frozenset[str] = frozenset({"JL002"})
 
 
 def describe_rules() -> str:

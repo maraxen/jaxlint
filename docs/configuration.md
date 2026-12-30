@@ -100,7 +100,7 @@ The same layout under **`[tool.jaxlint]`** / **`[tool.jaxlint.severity-overrides
 
 ```toml
 [jaxlint]
-ignore = ["JL002"]
+ignore = ["JL010"]
 
 [jaxlint.per-file-ignores]
 "experimental/**" = ["JL012"]
