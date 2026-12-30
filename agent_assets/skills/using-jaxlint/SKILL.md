@@ -63,7 +63,7 @@ jaxlint check --no-perf file.py  # skip performance (AST) sensors only
 | **JL004** | ERROR | `print`/`open`/file I/O inside a JAX kernel | Move I/O outside the JIT boundary or use callbacks |
 | **JL005** | WARNING, off by default | `.shape` or `jnp.shape` inside kernel (matters only for symbolic shapes) | Turn on with `strict-shapes = true` (error) or `JL005` in `select`; use shape arguments passed in |
 | **JL010** | WARNING | `jnp.float64` requested (comparing a dtype or choosing a precision is not flagged) — prefer f32/bf16 unless double precision is required | Change to `jnp.float32` or `jnp.bfloat16` |
-| **JL012** | WARNING | Division in JIT kernel without safe reciprocal | Add zero checks or use `jnp.where` for safe division |
+| **JL012** | WARNING | Division in JIT kernel by a divisor with no guard against zero | If zero is possible, guard the divisor: `x + eps`, `jnp.maximum(x, eps)` or `jnp.where(ok, x, 1.0)`; the rule recognises these. If it cannot be zero, add `# jaxlint: ignore[JL012]` |
 | **JL024** | WARNING | One `jax.random` key drawn from twice in a scope (a draw or split of an already-consumed key), or drawn from on every pass of a loop, with no split or fold_in between | `key, sub = jax.random.split(key)` before each draw; deliberate reuse: `# jaxlint: ignore[JL024]` |
 | **JD001** | ERROR | Public function/class missing docstring | Add a docstring (no underscores in name → public) |
 | **JD002** | ERROR | Docstring missing required section (e.g., Parameters, Returns) | Add the section; configure `required-sections` in config |
