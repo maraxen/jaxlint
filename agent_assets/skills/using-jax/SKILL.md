@@ -350,6 +350,24 @@ jax.config.update("jax_enable_x64", True)
 x = jnp.array([1.0, 2.0, 3.0])  # Now uses float64 instead of float32
 ```
 
+## Out of Memory After Many Calls: Check for an Un-jitted Equinox Call
+
+If a long loop runs out of GPU memory only after many iterations, and no single call is too large, look first for an `eqx.Module` called without `@eqx.filter_jit`. An un-jitted forward pass runs op by op, so each call allocates and frees many small buffers. Mixed with jitted calls that need large contiguous blocks, this can fragment GPU memory until an allocation fails.
+
+```python
+# Suspect: eager forward pass next to a jitted step
+for batch in batches:
+    h = encoder(batch)          # not jitted
+    out = jitted_step(h)
+
+# Fix: compile the forward pass too
+encode = eqx.filter_jit(lambda m, x: m(x))   # create once, outside the loop
+for batch in batches:
+    out = jitted_step(encode(encoder, batch))
+```
+
+Rule this out before shrinking the batch size or changing allocator flags. See the `using-equinox` skill for `filter_jit`.
+
 ## Memory and Checkpointing
 
 Use `jax.checkpoint()` (a.k.a. `jax.remat`) to trade compute for memory: recompute intermediate activations instead of storing them. For transformer-like patterns, use checkpoint policies to checkpoint at appropriate granularity. Use `jax.lax.scan` with carry to avoid materializing large intermediate arrays.
@@ -502,16 +520,16 @@ print(lowered.as_text())  # View IR
 
 ## jaxlint Feedback Loop
 
-Run `jaxlint check src/` to surface JAX anti-patterns and rule violations. **JL001** flags scatter/gather patterns that should use `jnp.where` or structured indexing; **JL002** flags missing JIT decorators on hot functions. Address violations by rewriting patterns (e.g., replace scatter loops with vectorized operations) or adding explicit JIT. For the full rule catalog and detailed guidance on each rule, see the `using-jaxlint` skill.
+Run `jaxlint check src/` to surface JAX anti-patterns and rule violations. **JL001** flags a scatter into an existing array that is read back at once (`y = h.at[i].set(v)`, then `y[j]`), which should usually be a gather plus `jnp.where`; building a lookup array with `.at[].set()` and indexing it later is fine. **JL002** flags `@jax.jit` on a short helper, which can block fusion. For the full rule catalog and detailed guidance on each rule, see the `using-jaxlint` skill.
 
 **Quick example:**
 ```bash
 jaxlint check src/
-# JL001: Scatter/gather detected in src/model.py:45 — rewrite with jnp.where
-# JL002: Hot loop missing @jax.jit in src/utils.py:12
+# JL001: scatter into `h` read back immediately in src/model.py:45 (use gather + jnp.where)
+# JL002: short helper has @jax.jit in src/utils.py:12
 ```
 
-Interpret output as actionable refactoring: rewrite scatter patterns to vectorized form, mark hot functions with JIT, remove Python control flow that depends on tracers.
+Interpret output as actionable refactoring: rewrite scatter-then-gather, move JIT from small helpers to the outer function, remove Python control flow that depends on tracers.
 
 ## Vectorize everything you can — and profile at production shapes
 

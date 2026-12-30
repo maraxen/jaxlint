@@ -10,7 +10,7 @@ Use jaxlint to catch common JAX anti-patterns early. Key rules to remember:
 
 **JL005** (Shape inside kernel): Accessing `.shape` or `jnp.shape()` inside a kernel breaks shape polymorphism. Pass shapes as arguments instead. If shape-dependent logic is needed, use `jax.lax.cond()` with static bounds.
 
-**JL001** (Scatter-gather anti-pattern): Don't immediately subscript the result of `.at[].set()` — this becomes a scatter followed by a gather, wasting memory. Restructure to keep arrays in JAX until final output.
+**JL001** (Scatter-gather anti-pattern): Don't scatter into an existing array with `.at[].set()` and read the result back in the next statement. Gather first, then use `jnp.where`. Building a new lookup array (for example an inverse permutation) and indexing it is fine.
 
 ## Equinox Module Patterns
 

@@ -57,7 +57,7 @@ jaxlint check --no-perf file.py  # skip performance (AST) sensors only
 
 | Rule | Severity | What it catches | Quick fix |
 |------|----------|-----------------|-----------|
-| **JL001** | ERROR | `.at[].set()` result immediately subscripted (scatter+gather anti-pattern) | Remove the subscript after `.set()` or restructure |
+| **JL001** | ERROR | `.at[].set()` on an existing array, read back in the same expression or the next statement | Gather first, then `jnp.where`; building a new lookup array is not flagged |
 | **JL002** | WARNING | Short function has `@jax.jit` — may block fusion if used as helper | Remove JIT from helper functions or inline them |
 | **JL003** | ERROR | Python `for`/`while` traced inside `@jax.jit` or `@jax.grad` | Use `jax.lax.scan`, `fori_loop`, or move loop outside the kernel |
 | **JL004** | ERROR | `print`/`open`/file I/O inside a JAX kernel | Move I/O outside the JIT boundary or use callbacks |

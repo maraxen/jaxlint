@@ -27,6 +27,8 @@ Notable changes to jaxlint are listed here. Versions match the `version` field i
 
 ## Unreleased
 
+- **JL001:** Fires only when an existing array is scattered into with `.at[].set()` and the result is read back in the same expression or the next statement. Building a lookup array (for example an inverse permutation with `jnp.empty(n).at[order].set(...)`) and indexing it is no longer an error, and the message names the array instead of `'None'` ([#26](https://github.com/maraxen/jaxlint/issues/26)).
+- **Skills:** `using-jax` says to check for an un-jitted `eqx.Module` call when a long loop runs out of GPU memory only after many iterations. The JL001 and JL002 descriptions in the skills now match the rules.
 - **Dev / CI:** **[Astral ty](https://docs.astral.sh/ty/)** — dev dependency, **`[tool.ty]`** in **`pyproject.toml`**, and **`lint-test`** runs **`uv run ty check --output-format github`** on first-party **`src/`**; see [Contributing](contributing.md#static-typing-ty). Typing-only fixes: Griffe **`Docstring.parse`** style argument (`style.py`); explicit AST narrowing in **`scatter_gather.py`** (`_at_set_base`).
 - **Docs / HLO:** [Goldens: mapping vs counts](hlo.md#goldens-mapping-vs-counts) explains **`get_operation_inventory`** vs **`get_source_mapping`** vs **`get_operations`**; [ADR 0001](adr/0001-hlo-diagnostics-feasibility.md) tracks Phase A feasibility before **`HLO*`** rules.
 - **LSP (optional):** **`jaxlint[lsp]`** adds a **diagnostics-only** language server (**stdio**, **full** document sync, **`file://`** URIs only). Entrypoints: **`jaxlint-lsp`**, **`python -m jaxlint.lsp`**. Uses **`load_config(path.parent)`** and **`diagnostics_for_python_source`** (no disk cache in the server path). See [Language server](lsp.md).
