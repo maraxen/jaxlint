@@ -21,7 +21,7 @@ LOOP_TEMPLATE = '''import jax
 @jax.jit
 def f(x):
     """Doc."""
-    for i in range(3):{loop_comment}
+    for i in range(100):{loop_comment}
         x = x + i
     return x / 2{div_comment}
 '''
@@ -64,7 +64,7 @@ def test_list_suppresses_each_listed_rule(tmp_path: Path) -> None:
     src = (
         "import jax\n\n\n@jax.jit\ndef f(x):\n"
         '    """Doc."""\n'
-        "    for i in range(3): x = x / 2  # jaxlint: ignore[JL003,JL012]\n"
+        "    for i in range(100): x = x / 2  # jaxlint: ignore[JL003,JL012]\n"
         "    return x\n"
     )
     ids = _rule_ids(src, tmp_path)
@@ -77,7 +77,7 @@ def test_bare_ignore_suppresses_all_rules_on_line(tmp_path: Path) -> None:
     src = (
         "import jax\n\n\n@jax.jit\ndef f(x):\n"
         '    """Doc."""\n'
-        "    for i in range(3): x = x / 2  # jaxlint: ignore\n"
+        "    for i in range(100): x = x / 2  # jaxlint: ignore\n"
         "    return x\n"
     )
     ids = _rule_ids(src, tmp_path)

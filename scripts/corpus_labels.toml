@@ -27,3 +27,11 @@ path = "src/aminx/model/laser/tied.py"
 line = 417
 verdict = "wrong"
 note = "short fixed loop, valid unrolling"
+
+[[label]]
+rule = "JL003"
+project = "prolix"
+path = "src/prolix/openmm/context.py"
+line = 4865
+verdict = "wrong"
+note = "loop over a static Python sequence of force objects, valid unrolling"

@@ -32,7 +32,7 @@ Configure rules via **`[jaxlint]`** / **`[tool.jaxlint]`** (see [configuration.m
 Add a comment on the line a diagnostic is reported on:
 
 ```python
-for i in range(3):  # jaxlint: ignore[JL003]
+for i in range(100):  # jaxlint: ignore[JL003]
     x = x + i
 y = x / 2  # jaxlint: ignore[JL012]
 z = x / 3  # jaxlint: ignore            (bare: all rules on this line)
@@ -50,7 +50,7 @@ z = x / 3  # jaxlint: ignore            (bare: all rules on this line)
 |----|-------------|
 | JL001 | Scatter+gather anti-pattern: `.at[].set()` on an existing array (a name or attribute such as `self.h`, not a call like `jnp.empty(n)` or a subscripted base), then an immediate subscript read of the result in the next statement (for a compound statement, its header) or the same expression. |
 | JL002 | Short function has `@jax.jit` — may block fusion if used repeatedly as an inner helper. |
-| JL003 | Python `for`/`while` traced inside JAX transforms without `scan`/structured loops. |
+| JL003 | Python `for`/`while` traced inside JAX transforms without `scan`/structured loops. A `for` over at most 16 items fixed in the source (`range(3)`, a literal tuple or list, `enumerate` or `zip` of those) is not flagged; it unrolls at trace time. |
 | JL004 | Side effects (`print`, `open`, …) referenced inside kernels. |
 | JL005 | Shape introspection (`x.shape`, `jnp.shape`) breaks polymorphism unless carefully justified. |
 | JL010 | `float64` doubles memory and slows many GPU kernels versus `float32`/`bfloat16`. |

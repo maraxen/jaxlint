@@ -59,7 +59,7 @@ jaxlint check --no-perf file.py  # skip performance (AST) sensors only
 |------|----------|-----------------|-----------|
 | **JL001** | ERROR | `.at[].set()` on an existing array, read back in the same expression or the next statement | Gather first, then `jnp.where`; building a new lookup array is not flagged |
 | **JL002** | WARNING | Short function has `@jax.jit` — may block fusion if used as helper | Remove JIT from helper functions or inline them |
-| **JL003** | ERROR | Python `for`/`while` traced inside `@jax.jit` or `@jax.grad` | Use `jax.lax.scan`, `fori_loop`, or move loop outside the kernel |
+| **JL003** | ERROR | Python `for`/`while` traced inside `@jax.jit` or `@jax.grad`, except a short loop fixed in the source such as `range(3)` | Use `jax.lax.scan`, `fori_loop`, or move loop outside the kernel |
 | **JL004** | ERROR | `print`/`open`/file I/O inside a JAX kernel | Move I/O outside the JIT boundary or use callbacks |
 | **JL005** | WARNING | `.shape` or `jnp.shape` inside kernel (breaks shape polymorphism) | Use shape arguments passed in; use `--strict-shapes` to make it an error |
 | **JL010** | WARNING | `jnp.float64` usage — prefer f32/bf16 unless double precision is required | Change to `jnp.float32` or `jnp.bfloat16` |

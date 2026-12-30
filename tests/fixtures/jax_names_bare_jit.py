@@ -8,7 +8,7 @@ from jax import jit
 @jit
 def _bare_loops(x):
     s = 0
-    for _ in range(3):  # JL003 trigger
+    for _ in range(100):  # JL003 trigger
         s = s + x
     return s
 

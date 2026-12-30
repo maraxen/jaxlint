@@ -31,7 +31,7 @@ Out of scope: the shared traced-function resolver (7595), debt 2275, and the res
 | Corpus pins: aminx `75df276d22379a576f9c3b2fc93ad4c288dacaf9`, prolix `58cc48ff39307ceec770ecb9c0fe2f4f6eaf3229`, xtrax `02bacb51a163fe01627d1b4d33d26858b23168ba` | verified: public, default-branch heads on 2026-12-30 |
 | About 735 source files; 28 to 40 s per project with docstring rules off, all three at once | verified locally on nearby commits |
 | No single rule dominates the time; `--jobs` uses threads | timing verified on 60 files; that threads give little speed-up is inferred, not measured |
-| JL003 findings on the corpus: 3, all `range(3)` or `range(4)` | verified |
+| JL003 findings on the pinned corpus: 4. Three are `range(3)` or `range(4)`; one loops over a static sequence in prolix | verified by step 1 (first counted as 3 on an older prolix checkout) |
 | Several tests and fixtures use `range(3)` as the JL003 trigger | verified; step 2 must change them |
 | aminx reuses one key at `trainer.py` 537-538 and 772-774 | verified by reading; true positives for step 3 |
 
