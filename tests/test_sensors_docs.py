@@ -117,6 +117,7 @@ def test_jm003_large_math_fixture(fixtures_dir: Path) -> None:
     ("filename", "absent_rule"),
     [
         ("jl001_self_update_no_flag.py", "JL001"),
+        ("jl001_build_then_index_no_flag.py", "JL001"),
         ("jl012_safe_divisor_no_flag.py", "JL012"),
         ("jl005_shape_to_op_no_flag.py", "JL005"),
         ("jl010_host_side_no_flag.py", "JL010"),
