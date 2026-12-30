@@ -8,7 +8,6 @@ import re
 import time
 from pathlib import Path
 
-import jax.random as jax_random
 import pytest
 
 from jaxlint.core.config import LintConfig
@@ -496,6 +495,9 @@ def test_stmt_snippet_runs_without_crash(cls: type[ast.stmt]) -> None:
 @pytest.mark.needs_jax
 def test_sampler_list_plus_split_matches_installed_jax() -> None:
     key_first: set[str] = set()
+    pytest.importorskip("jax")
+    import jax.random as jax_random
+
     for name in dir(jax_random):
         if name.startswith("_"):
             continue
