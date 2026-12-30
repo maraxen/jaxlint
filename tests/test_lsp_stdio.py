@@ -51,9 +51,20 @@ def _read_message(stream) -> dict[str, Any] | None:
 
 @pytest.mark.integration
 @pytest.mark.lsp
-def test_lsp_publish_diagnostics_on_did_open(fixtures_dir: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("config", "expected", "logged"),
+    [
+        ('select = ["JD"]\n', {"JD001"}, b""),
+        ("exclude = []\n", {"JL010"}, b"unknown key 'exclude'"),
+    ],
+)
+def test_lsp_publish_diagnostics_on_did_open(
+    fixtures_dir: Path, tmp_path: Path, config: str, expected: set[str], logged: bytes
+) -> None:
     src = (fixtures_dir / "jd001_missing_docstring.py").read_text(encoding="utf-8")
+    src += "\nimport jax.numpy as jnp\n\nDTYPE = jnp.float64\n"
     doc_path = tmp_path / "jd001_missing_docstring.py"
+    (tmp_path / "jaxlint.toml").write_text("[jaxlint]\n" + config, encoding="utf-8")
     doc_path.write_text(src, encoding="utf-8")
     uri = doc_path.resolve().as_uri()
 
@@ -118,7 +129,7 @@ def test_lsp_publish_diagnostics_on_did_open(fixtures_dir: Path, tmp_path: Path)
                     if code is not None:
                         found.append(str(code))
                 break
-        assert "JD001" in found
+        assert set(found) == expected
     finally:
         proc.stdin.close()
         proc.terminate()
@@ -126,6 +137,8 @@ def test_lsp_publish_diagnostics_on_did_open(fixtures_dir: Path, tmp_path: Path)
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+    assert proc.stderr is not None
+    assert logged in proc.stderr.read()
 
 
 @pytest.mark.integration
@@ -134,6 +147,7 @@ def test_lsp_did_change_updates_diagnostics(fixtures_dir: Path, tmp_path: Path) 
     bad = (fixtures_dir / "jd001_missing_docstring.py").read_text(encoding="utf-8")
     good = (fixtures_dir / "clean_minimal.py").read_text(encoding="utf-8")
     doc_path = tmp_path / "flip.py"
+    (tmp_path / "jaxlint.toml").write_text('[jaxlint]\nselect = ["JD"]\n', encoding="utf-8")
     doc_path.write_text(bad, encoding="utf-8")
     uri = doc_path.resolve().as_uri()
 
@@ -226,6 +240,7 @@ def test_lsp_did_change_updates_diagnostics(fixtures_dir: Path, tmp_path: Path) 
 def test_lsp_did_close_clears_diagnostics(fixtures_dir: Path, tmp_path: Path) -> None:
     src = (fixtures_dir / "jd001_missing_docstring.py").read_text(encoding="utf-8")
     doc_path = tmp_path / "jd001_missing_docstring.py"
+    (tmp_path / "jaxlint.toml").write_text('[jaxlint]\nselect = ["JD"]\n', encoding="utf-8")
     doc_path.write_text(src, encoding="utf-8")
     uri = doc_path.resolve().as_uri()
 
@@ -319,6 +334,7 @@ def test_lsp_debounce_coalesces_rapid_did_change(fixtures_dir: Path, tmp_path: P
     """Many rapid didChange notifications should not yield one JD001 publish per change."""
     src = (fixtures_dir / "jd001_missing_docstring.py").read_text(encoding="utf-8")
     doc_path = tmp_path / "rapid_debounce.py"
+    (tmp_path / "jaxlint.toml").write_text('[jaxlint]\nselect = ["JD"]\n', encoding="utf-8")
     doc_path.write_text(src, encoding="utf-8")
     uri = doc_path.resolve().as_uri()
     num_changes = 25
@@ -430,6 +446,7 @@ def test_lsp_publish_diagnostics_via_console_script(
 
     src = (fixtures_dir / "jd001_missing_docstring.py").read_text(encoding="utf-8")
     doc_path = tmp_path / "jd001_missing_docstring.py"
+    (tmp_path / "jaxlint.toml").write_text('[jaxlint]\nselect = ["JD"]\n', encoding="utf-8")
     doc_path.write_text(src, encoding="utf-8")
     uri = doc_path.resolve().as_uri()
 

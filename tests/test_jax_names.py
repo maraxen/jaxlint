@@ -308,7 +308,7 @@ def test_table_ignores_unrelated_jit_name() -> None:
 )
 def test_newly_covered_forms_fire_jl003_jl004_jl005(fixtures_dir: Path, filename: str) -> None:
     p = fixtures_dir / filename
-    cfg = LintConfig(select=frozenset(["JL"]))
+    cfg = LintConfig(select=frozenset(["JL", "JL005"]))
     diags = run_checks([p], cfg=cfg, perf=True, doc=False, mathjx=False)
     ids = {d.rule_id for d in diags}
     assert {"JL003", "JL004", "JL005"} <= ids

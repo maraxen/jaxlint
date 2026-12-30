@@ -7,8 +7,10 @@
 
 from __future__ import annotations
 
+import difflib
 import fnmatch
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 import tomllib
 from typing import Any
@@ -20,6 +22,23 @@ DEFAULT_REQUIRED_SECTIONS = ("Parameters", "Returns")
 SECTION_ORDER_DEFAULT = ("Parameters", "Returns", "Raises", "Examples", "Pseudocode", "Hardware Notes")
 
 _VALID_SEVERITY_TOKENS = frozenset(s.value for s in Severity)
+
+KNOWN_KEYS = (
+    "select",
+    "ignore",
+    "docstring-style",
+    "required-sections",
+    "section-order",
+    "strict-shapes",
+    "host-loop-jnp-ops",
+    "host-sync-everywhere",
+    "rubric-threshold",
+    "per-file-ignores",
+    "cache-dir",
+    "severity-overrides",
+    "sarif-rule-docs-base",
+    "hook-block-on-error",
+)
 
 
 @dataclass
@@ -38,6 +57,10 @@ class LintConfig:
     severity_overrides: dict[str, Severity] = field(default_factory=dict)
     sarif_rule_docs_base: str | None = None
     hook_block_on_error: bool = False
+    # Directory of the config file; per-file-ignores globs are relative to it.
+    config_dir: Path | None = None
+    # Problems in the config file that do not stop the run, such as an unknown key.
+    warnings: tuple[str, ...] = ()
 
     @classmethod
     def default(cls) -> LintConfig:
@@ -212,6 +235,35 @@ def _parse_sarif_rule_docs_base(
     return s
 
 
+def _unknown_key_warnings(
+    raw: dict[str, Any], path: Path, *, section_label: str
+) -> tuple[str, ...]:
+    out: list[str] = []
+    for key in raw:
+        if key in KNOWN_KEYS:
+            continue
+        close = difflib.get_close_matches(key.replace("_", "-"), KNOWN_KEYS, n=1, cutoff=0.8)
+        hint = f"; did you mean {close[0]!r}?" if close else ""
+        out.append(f"{path}: {section_label} has unknown key {key!r}, which is ignored{hint}")
+    return tuple(out)
+
+
+def _misplaced_table_warnings(data: dict[str, Any], path: Path) -> tuple[str, ...]:
+    """Settings written outside the jaxlint table, or under a misspelled table name."""
+    out: list[str] = []
+    if path.name == "jaxlint.toml":
+        out += [
+            f"{path}: {key!r} is outside the [jaxlint] table, so it is ignored"
+            for key in data
+            if key not in ("jaxlint", "tool")
+        ]
+    tool = data.get("tool")
+    for key in tool if isinstance(tool, dict) else ():
+        if key != "jaxlint" and difflib.SequenceMatcher(None, key.lower(), "jaxlint").ratio() > 0.85:
+            out.append(f"{path}: [tool.{key}] is ignored; did you mean [tool.jaxlint]?")
+    return tuple(out)
+
+
 def _lint_config_from_raw(raw: dict[str, Any], path: Path, *, section_label: str) -> LintConfig:
     sel = raw.get("select")
     ign = raw.get("ignore")
@@ -245,6 +297,8 @@ def _lint_config_from_raw(raw: dict[str, Any], path: Path, *, section_label: str
         severity_overrides=severity_overrides,
         sarif_rule_docs_base=sarif_rule_docs_base,
         hook_block_on_error=bool(raw.get("hook-block-on-error", False)),
+        config_dir=path.resolve().parent,
+        warnings=_unknown_key_warnings(raw, path, section_label=section_label),
     )
 
     pf = raw.get("per-file-ignores") or {}
@@ -260,7 +314,8 @@ def _lint_config_from_raw(raw: dict[str, Any], path: Path, *, section_label: str
 def _parse_tool_jaxlint(path: Path) -> LintConfig:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     raw, section_label = _resolve_lint_raw_table(path, data)
-    return _lint_config_from_raw(raw, path, section_label=section_label)
+    cfg = _lint_config_from_raw(raw, path, section_label=section_label)
+    return replace(cfg, warnings=_misplaced_table_warnings(data, path) + cfg.warnings)
 
 
 def pattern_matches(rule_id: str, pattern: str) -> bool:
@@ -289,9 +344,53 @@ def effective_severity(d: Diagnostic, cfg: LintConfig) -> Diagnostic:
     return replace(d, severity=new_sev)
 
 
+def doc_rules_selected(cfg: LintConfig) -> bool:
+    """True when ``select`` names the docstring or MathJax rules (``JD``, ``JM001``, ...).
+
+    They are off by default: an empty ``select`` means every rule except the opt-in ones.
+    """
+    return any(pattern.startswith(("JD", "JM")) for pattern in cfg.select)
+
+
+def _shape_rule_wanted(cfg: LintConfig) -> bool:
+    """JL005 is opt-in: a ``.shape`` read under ``jit`` is normally static and valid."""
+    return cfg.strict_shapes or any(p.rstrip("*") == "JL005" for p in cfg.select)
+
+
+@lru_cache(maxsize=4096)
+def _parts_below(file_path: Path, config_dir: Path) -> tuple[str, ...]:
+    """Path components of ``file_path`` below ``config_dir``; empty when it is not below it."""
+    resolved, root = file_path.resolve(), config_dir.resolve()
+    return resolved.relative_to(root).parts if resolved.is_relative_to(root) else ()
+
+
+def _match_parts(parts: tuple[str, ...], globs: tuple[str, ...]) -> bool:
+    if not globs:
+        return not parts
+    if globs[0] == "**":
+        if len(globs) == 1:
+            return bool(parts)
+        return any(_match_parts(parts[i:], globs[1:]) for i in range(len(parts)))
+    return bool(parts) and fnmatch.fnmatch(parts[0], globs[0]) and _match_parts(parts[1:], globs[1:])
+
+
+def _matches_glob(file_path: Path, config_dir: Path | None, glob: str) -> bool:
+    """Match ``glob`` against the path relative to ``config_dir``, or against the path as given.
+
+    Relative to ``config_dir``, ``*`` stays within one directory and ``**`` spans any number of
+    them, including none. Against the path as given, plain ``fnmatch`` rules apply.
+    """
+    if fnmatch.fnmatch(str(file_path), glob):
+        return True
+    if config_dir is None:
+        return False
+    return _match_parts(_parts_below(file_path.absolute(), config_dir), tuple(glob.split("/")))
+
+
 def rule_enabled(rule_id: str, cfg: LintConfig, file_path: Path) -> bool:
-    """Apply select/ignore and per-file-ignores (glob patterns)."""
-    rel = str(file_path)
+    """Apply opt-in rules, select/ignore and per-file-ignores (glob patterns)."""
+    if rule_id == "JL005" and not _shape_rule_wanted(cfg):
+        return False
 
     def matches_any(pat_set: frozenset[str]) -> bool:
         if not pat_set:
@@ -299,10 +398,11 @@ def rule_enabled(rule_id: str, cfg: LintConfig, file_path: Path) -> bool:
         return any(pattern_matches(rule_id, p) for p in pat_set)
 
     for glob_pat, ignores in cfg.per_file_ignores.items():
-        if fnmatch.fnmatch(rel, glob_pat):
-            ign = ignores if isinstance(ignores, tuple) else (ignores,)
-            if matches_any(frozenset(str(x) for x in ign)):
-                return False
+        ign = ignores if isinstance(ignores, tuple) else (ignores,)
+        if matches_any(frozenset(str(x) for x in ign)) and _matches_glob(
+            file_path, cfg.config_dir, glob_pat
+        ):
+            return False
 
     if cfg.ignore and matches_any(cfg.ignore):
         return False
@@ -313,12 +413,12 @@ def rule_enabled(rule_id: str, cfg: LintConfig, file_path: Path) -> bool:
 
 def starter_toml_snippet() -> str:
     return """[jaxlint]
-# select = ["JL", "JD", "JM"]
-# ignore = ["JL005"]
+# select = ["JL", "JD", "JM"]   # default: every JL rule except JL005; naming JD/JM adds the docstring rules
+# ignore = ["JL012"]
 docstring-style = "numpy"
 required-sections = ["Parameters", "Returns"]
 # section-order = ["Parameters", "Returns", "Examples"]
-strict-shapes = false
+# strict-shapes = true          # turn JL005 on, as an error
 rubric-threshold = 0.75
 
 # cache-dir = ".jaxlint-cache"   # optional; resolved relative to the config file directory
@@ -329,7 +429,7 @@ rubric-threshold = 0.75
 # JL005 = "warning"
 
 # [jaxlint.per-file-ignores]
-# "tests/**" = ["JL005"]
+# "tests/**" = ["JL024"]        # globs are relative to this file's directory
 
 # Optional SARIF help links: rule helpUri = base + "/" + rule_id (HTTPS only).
 # sarif-rule-docs-base = "https://example.com/docs/rules"

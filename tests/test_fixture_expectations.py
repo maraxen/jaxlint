@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from dataclasses import fields
+from dataclasses import fields, replace
 
 from jaxlint.core.config import LintConfig, _lint_config_from_raw
 from jaxlint.core.rules import KNOWN_RULE_IDS
@@ -32,6 +32,8 @@ _EXPECT_RE = re.compile(r"^#\s*jaxlint-expect:\s*(.*?)\s*$")
 _CONFIG_RE = re.compile(r"^#\s*jaxlint-config:\s*(.*?)\s*$")
 _RULE_ID_RE = re.compile(r"^(JL|JD|JM)\d{3}$")
 _HEADER_LINES = 2
+# JL005 is opt-in, so it has to be named; the prefix alone does not enable it.
+ALL_RULES = frozenset({"JL", "JL005", "JD", "JM"})
 # Boolean LintConfig options a fixture may set, in their pyproject (kebab-case) spelling.
 _CONFIG_KEYS = {f.name.replace("_", "-") for f in fields(LintConfig) if f.type in ("bool", bool)}
 
@@ -106,7 +108,7 @@ def test_fixture_rule_ids_match_header(fixture: Path) -> None:
     diags = diagnostics_for_python_source(
         fixture,
         source,
-        cfg=cfg,
+        cfg=replace(cfg, select=ALL_RULES),
         perf=True,
         doc=True,
         mathjx=True,

@@ -24,7 +24,9 @@ class BestPracticesSensor(ast.NodeVisitor):
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if isinstance(node.value, ast.Name) and node.value.id in ("jnp", "jax_np") and node.attr == "float64":
-            if not _is_dtype_kwarg(node) and not _is_host_consumed(node):
+            if not (
+                _is_dtype_kwarg(node) or _is_host_consumed(node) or _only_chooses_dtype(node)
+            ):
                 self.diagnostics.append(
                     Diagnostic(
                         "JL010",
@@ -144,6 +146,19 @@ def _is_dtype_kwarg(node: ast.AST) -> bool:
     """Return True when this node is the value of a dtype= keyword argument."""
     parent = getattr(node, "parent", None)
     return isinstance(parent, ast.keyword) and parent.arg == "dtype"
+
+
+def _only_chooses_dtype(node: ast.AST) -> bool:
+    """True for ``dtype == jnp.float64`` and for an arm of ``jnp.float64 if c else jnp.float32``.
+
+    The first asks which precision is in use; the second picks one. Neither forces float64.
+    """
+    parent = getattr(node, "parent", None)
+    if isinstance(parent, ast.IfExp):
+        return True
+    while isinstance(parent, (ast.Tuple, ast.List, ast.Set)):
+        parent = getattr(parent, "parent", None)
+    return isinstance(parent, ast.Compare)
 
 
 def _is_host_consumed(node: ast.AST, depth: int = 6) -> bool:

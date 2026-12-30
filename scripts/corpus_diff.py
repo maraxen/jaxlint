@@ -445,7 +445,6 @@ def run_jaxlint(
         "jaxlint",
         "check",
         str(project.scan_dir(dest)),
-        "--no-doc",
         "--format",
         "json",
         "--jobs",

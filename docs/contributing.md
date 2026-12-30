@@ -149,6 +149,6 @@ uv run python scripts/corpus_diff.py diff --base "$TMPDIR/base/src" --head src \
   --corpus scripts/corpus.toml --dest "$TMPDIR/corpus"
 ```
 
-Each jaxlint run is a separate process with `--no-doc --format json --jobs 1` and `--config` pointing at an empty file in a temporary directory. The run's cwd is that temporary directory, so neither this repository's `jaxlint.toml` nor the corpus's own configuration changes the result. The tool checks that `import jaxlint` under each tree resolves inside that tree. A finding's identity is (project, rule, path, line, message); a finding with the same rule, path and line but a different message is reported as changed.
+Each jaxlint run is a separate process with `--format json --jobs 1` and default settings, so a change to the defaults shows up too, and `--config` pointing at an empty file in a temporary directory. The run's cwd is that temporary directory, so neither this repository's `jaxlint.toml` nor the corpus's own configuration changes the result. The tool checks that `import jaxlint` under each tree resolves inside that tree. A finding's identity is (project, rule, path, line, message); a finding with the same rule, path and line but a different message is reported as changed.
 
 To re-pin the corpus, change the `sha` values in `scripts/corpus.toml`, run `fetch` again (a project whose HEAD differs is re-checked out), and re-read the findings the diff shows at the new pin. Labels in `scripts/corpus_labels.toml` name exact paths and lines, so check them after a re-pin.

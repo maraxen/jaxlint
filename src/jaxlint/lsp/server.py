@@ -58,6 +58,7 @@ def build_server() -> LanguageServer:
     pending_tasks: dict[str, asyncio.Task[None]] = {}
     client_uri: dict[str, str] = {}
     closed: set[str] = set()
+    config_warnings_logged: set[str] = set()
 
     def publish_empty(uri: str, version: int | None) -> None:
         server.text_document_publish_diagnostics(
@@ -77,13 +78,15 @@ def build_server() -> LanguageServer:
             if path.suffix != ".py":
                 return [], doc.version
             cfg = load_config(path.parent)
+            for message in cfg.warnings:
+                if message not in config_warnings_logged:
+                    config_warnings_logged.add(message)
+                    _LOG.warning("%s", message)
             jax_diags = diagnostics_for_python_source(
                 path,
                 doc.source,
                 cfg=cfg,
                 perf=True,
-                doc=True,
-                mathjx=True,
             )
             return jax_diags, doc.version
 

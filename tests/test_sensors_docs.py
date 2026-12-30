@@ -49,7 +49,7 @@ def test_jm001_unterminated_block(fixtures_dir: Path) -> None:
 )
 def test_perf_rule_fixtures(fixtures_dir: Path, filename: str, rule_id: str) -> None:
     p = fixtures_dir / filename
-    jl_only = LintConfig(select=frozenset(["JL"]))
+    jl_only = LintConfig(select=frozenset(["JL", rule_id]))
     diags = run_checks([p], cfg=jl_only, perf=True, doc=False, mathjx=False)
     ids = {d.rule_id for d in diags}
     assert rule_id in ids
@@ -130,7 +130,7 @@ def test_false_positive_fixtures_emit_no_diagnostic(
 ) -> None:
     """Regression: heuristic refinements must silence known false positives."""
     p = fixtures_dir / filename
-    jl_only = LintConfig(select=frozenset(["JL"]))
+    jl_only = LintConfig(select=frozenset(["JL", absent_rule]))
     diags = run_checks([p], cfg=jl_only, perf=True, doc=False, mathjx=False)
     ids = {d.rule_id for d in diags}
     assert absent_rule not in ids, (

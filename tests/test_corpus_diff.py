@@ -418,7 +418,7 @@ def test_run_is_isolated_from_config_cwd_and_sys_path(tmp_path: Path) -> None:
     assert run["cwd"] == str(neutral)
     assert run["config_name"] == "jaxlint.toml"
     assert run["config_text"] == ""
-    assert "--jobs" in run["argv"] and "--no-doc" in run["argv"]
+    assert "--jobs" in run["argv"] and "--no-doc" not in run["argv"]
 
 
 @needs_git

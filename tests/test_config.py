@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -302,7 +303,7 @@ JL005 = "warning"
 """.strip(),
         encoding="utf-8",
     )
-    assert load_config(native) == load_config(legacy)
+    assert replace(load_config(native), config_dir=legacy.resolve().parent) == load_config(legacy)
 
 
 @pytest.mark.unit

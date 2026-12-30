@@ -10,7 +10,7 @@ Configure rules via **`[jaxlint]`** / **`[tool.jaxlint]`** (see [configuration.m
 | JL002 | warning | `@jax.jit` on a very small helper body | `tests/fixtures/jl002_short_jit.py` |
 | JL003 | error | Python `for`/`while` inside `@jax.jit` / `@jax.grad` | `tests/fixtures/jl003_loop_kernel.py` |
 | JL004 | error | `print`/`open`-style side effects in a kernel | `tests/fixtures/jl004_side_effect.py` |
-| JL005 | warning / error* | `.shape` / `jnp.shape` inside kernel; *errors if `strict-shapes` | `tests/fixtures/jl005_shape_in_kernel.py` |
+| JL005 | off / error* | `.shape` / `jnp.shape` inside kernel; off by default, *an error with `strict-shapes`, a warning when `select` names `JL005` | `tests/fixtures/jl005_shape_in_kernel.py` |
 | JL010 | warning | `jnp.float64` usage | `tests/fixtures/jl010_float64.py` |
 | JL011 | warning | `ShardingSpec` usage | `tests/fixtures/jl011_sharding_spec.py` |
 | JL012 | warning | Bare `/` in JIT kernel | `tests/fixtures/jl012_div_jit.py` |
@@ -53,8 +53,8 @@ z = x / 3  # jaxlint: ignore            (bare: all rules on this line)
 | JL002 | Short function has `@jax.jit` — may block fusion if used repeatedly as an inner helper. |
 | JL003 | Python `for`/`while` traced inside JAX transforms without `scan`/structured loops. A `for` over at most 16 items fixed in the source (`range(3)`, a literal tuple or list, `enumerate` or `zip` of those) is not flagged; it unrolls at trace time. Each loop is judged alone, so nested short loops can still unroll to many steps. |
 | JL004 | Side effects (`print`, `open`, …) referenced inside kernels. |
-| JL005 | Shape introspection (`x.shape`, `jnp.shape`) breaks polymorphism unless carefully justified. |
-| JL010 | `float64` doubles memory and slows many GPU kernels versus `float32`/`bfloat16`. |
+| JL005 | Shape introspection (`x.shape`, `jnp.shape`) can break shape polymorphism. Off by default, because under `jit` a shape is static and reading it is normal; turn it on for code exported with symbolic shapes. |
+| JL010 | `float64` doubles memory and slows many GPU kernels versus `float32`/`bfloat16`. Comparing a dtype (`dtype == jnp.float64`) and choosing one (`jnp.float64 if x64 else jnp.float32`) are not flagged. |
 | JL011 | `ShardingSpec` is legacy; prefer `NamedSharding` with an explicit mesh. |
 | JL012 | Division may introduce NaNs; consider guarded reciprocals where denominators vanish. |
 | JL020 | Host loop dispatches a jitted function or `jnp` op per element and collects results; batch with `jax.vmap`. Local jit names only; loops with carries or timing calls are exempt. |

@@ -11,7 +11,7 @@ from pathlib import Path
 import typer
 
 from jaxlint import __version__
-from jaxlint.core.config import load_config, starter_toml_snippet
+from jaxlint.core.config import LintConfig, load_config, starter_toml_snippet
 from jaxlint.core.rules import describe_rules
 from jaxlint.core.runner import format_diagnostics, resolve_paths, run_checks
 from jaxlint.core.doc.rubric_impl import RubricScorer
@@ -40,10 +40,20 @@ def _config_anchor(config: Path | None) -> Path:
     return resolved.parent if resolved.is_file() else resolved
 
 
+def _echo_config_warnings(cfg: LintConfig) -> None:
+    for message in cfg.warnings:
+        typer.echo(f"warning: {message}", err=True)
+
+
 @app.command("check")
 def check_cmd(
     paths: list[Path] = typer.Argument(default=None, help="Files or directories (.py)"),
-    no_doc: bool = typer.Option(False, "--no-doc", help="Skip docstring / MathJax checks"),
+    doc: bool | None = typer.Option(
+        None,
+        "--doc/--no-doc",
+        help="Docstring / MathJax rules (default: only when select names JD or JM)",
+        show_default=False,
+    ),
     no_perf: bool = typer.Option(False, "--no-perf", help="Skip performance AST sensors"),
     format_: str = typer.Option(
         "text",
@@ -81,19 +91,22 @@ def check_cmd(
         paths = [Path(".")]
     cfg_source = Path(config).resolve() if config else None
     cfg = load_config(cfg_source)
+    _echo_config_warnings(cfg)
     run_anchor = _config_anchor(config)
     if select:
         cfg = replace(cfg, select=frozenset(s.strip() for s in select.split(",") if s.strip()))
     if ignore:
         cfg = replace(cfg, ignore=frozenset(s.strip() for s in ignore.split(",") if s.strip()))
+    if no_perf and doc is None:
+        doc = True  # the docstring rules are all that is left to run
     effective_cache = cache_dir.resolve() if cache_dir is not None else cfg.cache_dir
     try:
         diags = run_checks(
             paths,
             cfg=cfg,
             perf=not no_perf,
-            doc=not no_doc,
-            mathjx=not no_doc,
+            doc=doc,
+            mathjx=doc,
             config_start=run_anchor,
             jobs=jobs,
             cache_dir=effective_cache,
@@ -122,6 +135,7 @@ def doc_cmd(
         paths = [Path(".")]
     cfg_source = Path(config).resolve() if config else None
     cfg = load_config(cfg_source)
+    _echo_config_warnings(cfg)
     run_anchor = _config_anchor(config)
     if select:
         cfg = replace(cfg, select=frozenset(s.strip() for s in select.split(",") if s.strip()))
@@ -148,6 +162,7 @@ def score_cmd(
 ) -> None:
     cfg_source = Path(config).resolve() if config else None
     cfg = load_config(cfg_source)
+    _echo_config_warnings(cfg)
     th = threshold if threshold is not None else cfg.rubric_threshold
     scorer = RubricScorer()
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jaxlint.core.cache import content_digest, store_diagnostics, try_load_diagnostics
-from jaxlint.core.config import LintConfig, effective_severity, load_config, rule_enabled
+from jaxlint.core.config import LintConfig, doc_rules_selected, effective_severity, load_config, rule_enabled
 from jaxlint.core.diagnostic import Diagnostic, Severity
 from jaxlint.core.doc.mathjax import mathjax_diagnostics
 from jaxlint.core.doc.sections import doc_diagnostics_from_source
@@ -473,14 +473,22 @@ def _diagnostics_for_file(
     return _diagnostics_from_parsed(py, cfg, ctx, perf=perf, doc=doc, mathjx=mathjx)
 
 
+def _resolve_doc_flags(
+    cfg: LintConfig, doc: bool | None, mathjx: bool | None
+) -> tuple[bool, bool]:
+    """``None`` means: run the docstring and MathJax rules only when ``select`` names them."""
+    selected = doc_rules_selected(cfg)
+    return (selected if doc is None else doc, selected if mathjx is None else mathjx)
+
+
 def diagnostics_for_python_source(
     path: Path,
     source: str,
     *,
     cfg: LintConfig | None = None,
     perf: bool = True,
-    doc: bool = True,
-    mathjx: bool = True,
+    doc: bool | None = None,
+    mathjx: bool | None = None,
     config_start: Path | None = None,
 ) -> list[Diagnostic]:
     """Lint in-memory Python source for ``path`` (unsaved buffers, LSP, etc.).
@@ -490,11 +498,15 @@ def diagnostics_for_python_source(
     Results are sorted by :meth:`Diagnostic.sort_key` (same contract as
     :func:`run_checks` for a single path).
 
+    ``doc`` and ``mathjx`` default to what the config selects (off unless ``select`` names JD
+    or JM); pass ``True`` or ``False`` to override.
+
     The language server does **not** use the on-disk diagnostic cache
     (``cache_dir``); callers should omit caching for editor buffers.
     """
 
     cfg = cfg if cfg is not None else load_config(config_start)
+    doc, mathjx = _resolve_doc_flags(cfg, doc, mathjx)
     ctx = parse_python_source(path, source)
     out = _diagnostics_from_parsed(path, cfg, ctx, perf=perf, doc=doc, mathjx=mathjx)
     out.sort(key=lambda d: d.sort_key())
@@ -506,8 +518,8 @@ def run_checks(
     *,
     cfg: LintConfig | None = None,
     perf: bool = True,
-    doc: bool = True,
-    mathjx: bool = True,
+    doc: bool | None = None,
+    mathjx: bool | None = None,
     config_start: Path | None = None,
     jobs: int | None = None,
     cache_dir: Path | None = None,
@@ -517,6 +529,7 @@ def run_checks(
         raise ValueError(msg)
 
     cfg = cfg or load_config(config_start)
+    doc, mathjx = _resolve_doc_flags(cfg, doc, mathjx)
     py_files = resolve_paths(paths)
     effective = _default_jobs() if jobs is None else jobs
 

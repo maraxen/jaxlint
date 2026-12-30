@@ -36,15 +36,17 @@ def test_check_path_jd001(tmp_path: Path, fixtures_dir: Path) -> None:
     src = fixtures_dir / "jd001_missing_docstring.py"
     dst = tmp_path / "jd001_missing_docstring.py"
     dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "jaxlint.toml").write_text('[jaxlint]\nselect = ["JD"]\n', encoding="utf-8")
     out = jaxlint_check_impl([str(dst)], None, "snippet.py")
     assert not out.startswith("error:")
     payload = json.loads(out)
     assert any(item.get("rule_id") == "JD001" for item in payload)
 
 
-def test_check_source_only_jd001(fixtures_dir: Path) -> None:
+def test_check_source_only_jd001(fixtures_dir: Path, tmp_path: Path) -> None:
     text = (fixtures_dir / "jd001_missing_docstring.py").read_text(encoding="utf-8")
-    out = jaxlint_check_impl(None, text, "snippet.py")
+    (tmp_path / "jaxlint.toml").write_text('[jaxlint]\nselect = ["JD"]\n', encoding="utf-8")
+    out = jaxlint_check_impl(None, text, str(tmp_path / "snippet.py"))
     assert not out.startswith("error:")
     payload = json.loads(out)
     assert any(item.get("rule_id") == "JD001" for item in payload)
@@ -54,6 +56,7 @@ def test_check_structured_path_jd001(tmp_path: Path, fixtures_dir: Path) -> None
     src = fixtures_dir / "jd001_missing_docstring.py"
     dst = tmp_path / "jd001_missing_docstring.py"
     dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "jaxlint.toml").write_text('[jaxlint]\nselect = ["JD"]\n', encoding="utf-8")
     out = jaxlint_check_impl([str(dst)], None, "snippet.py", structured=True)
     payload = json.loads(out)
     assert payload["schema_version"] == "jaxlint.mcp.v1"
@@ -63,9 +66,10 @@ def test_check_structured_path_jd001(tmp_path: Path, fixtures_dir: Path) -> None
     assert any(item.get("rule_id") == "JD001" for item in payload["diagnostics"])
 
 
-def test_check_structured_source_jd001(fixtures_dir: Path) -> None:
+def test_check_structured_source_jd001(fixtures_dir: Path, tmp_path: Path) -> None:
     text = (fixtures_dir / "jd001_missing_docstring.py").read_text(encoding="utf-8")
-    out = jaxlint_check_impl(None, text, "snippet.py", structured=True)
+    (tmp_path / "jaxlint.toml").write_text('[jaxlint]\nselect = ["JD"]\n', encoding="utf-8")
+    out = jaxlint_check_impl(None, text, str(tmp_path / "snippet.py"), structured=True)
     payload = json.loads(out)
     assert payload["schema_version"] == "jaxlint.mcp.v1"
     assert payload["success"] is True
@@ -123,7 +127,20 @@ def test_check_path_with_cache_dir_smoke(tmp_path: Path, fixtures_dir: Path) -> 
     dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
     cache = tmp_path / "cache"
     cache.mkdir()
+    (tmp_path / "jaxlint.toml").write_text('[jaxlint]\nselect = ["JD"]\n', encoding="utf-8")
     out = jaxlint_check_impl([str(dst)], None, "snippet.py", structured=True, cache_dir=str(cache))
     payload = json.loads(out)
     assert payload["success"] is True
     assert payload["meta"]["cache_dir"] == str(cache)
+
+
+def test_check_follows_config_defaults_and_reports_config_warnings(tmp_path: Path) -> None:
+    (tmp_path / "jaxlint.toml").write_text("[jaxlint]\nexclude = []\n", encoding="utf-8")
+    source = "import jax.numpy as jnp\n\n\ndef f(x):\n    return x.astype(jnp.float64)\n"
+    path = tmp_path / "m.py"
+    path.write_text(source, encoding="utf-8")
+    for args in (([str(path)], None, "snippet.py"), (None, source, str(path))):
+        payload = json.loads(jaxlint_check_impl(*args, structured=True))
+        assert [d["rule_id"] for d in payload["diagnostics"]] == ["JL010"]
+        assert len(payload["meta"]["config_warnings"]) == 1
+        assert "'exclude'" in payload["meta"]["config_warnings"][0]
