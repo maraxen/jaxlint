@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
@@ -53,6 +54,8 @@ def _check(*args: str) -> tuple[set[str], str, int]:
         ("", [], {"JL010"}),
         ("", ["--no-doc"], {"JL010"}),
         ("", ["--doc"], {"JL010", "JD001"}),
+        ("", ["--no-perf"], {"JD001"}),
+        ("", ["--no-perf", "--no-doc"], set()),
         ("", ["--select", "JD"], {"JD001"}),
         ("", ["--select", "JD001"], {"JD001"}),
         ("", ["--select", "JL"], {"JL010"}),
@@ -216,3 +219,68 @@ def test_every_documented_key_is_known(tmp_path: Path) -> None:
     body = "".join(f"{k} = {values.get(k, '[]' if k in lists else 'false')}\n" for k in keys)
     (tmp_path / "jaxlint.toml").write_text("[jaxlint]\n" + body, encoding="utf-8")
     assert load_config(tmp_path).warnings == ()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("glob", "path", "matches"),
+    [
+        ("src/**/test_*.py", "src/a/test_x.py", True),
+        ("src/**/test_*.py", "src/test_utils/core.py", False),
+        ("src/**/gen/**/*.py", "src/x/gen/y.py", True),
+        ("src/**/gen/**/*.py", "src/gen/x/y.py", True),
+        ("src/**/gen/**/*.py", "src/x/y.py", False),
+        ("foo**/bar.py", "foobar.py", False),
+        ("src/*.py", "src/a.py", True),
+        ("src/*.py", "src/pkg/a.py", False),
+        ("src/*", "src/pkg/a.py", False),
+    ],
+)
+def test_glob_components(tmp_path: Path, glob: str, path: str, matches: bool) -> None:
+    cfg = LintConfig(per_file_ignores={glob: ("JL010",)}, config_dir=tmp_path)
+    assert rule_enabled("JL010", cfg, tmp_path / path) is not matches
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("name", "config", "expected"),
+    [
+        (
+            "jaxlint.toml",
+            'select = ["JD"]\n[per-file-ignores]\n',
+            ["'select'", "'per-file-ignores'"],
+        ),
+        ("jaxlint.toml", "[jaxlnt]\n", ["'jaxlnt'"]),
+        ("pyproject.toml", "[tool.jaxlnt]\n[tool.ruff]\n[project]\n", ["[tool.jaxlnt]"]),
+        ("pyproject.toml", "[tool.jaxtyping]\n[tool.pylint]\n", []),
+    ],
+)
+def test_misplaced_settings_warn(
+    tmp_path: Path, name: str, config: str, expected: list[str]
+) -> None:
+    (tmp_path / name).write_text(config, encoding="utf-8")
+    warnings = load_config(tmp_path).warnings
+    assert len(warnings) == len(expected)
+    assert all(text in line for text, line in zip(expected, warnings))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("command", ["doc", "score"])
+def test_other_commands_warn_too(tmp_path: Path, command: str) -> None:
+    mod = _project(tmp_path, "[tool.jaxlint]\nexclude = []\n")
+    r = runner.invoke(app, [command, str(mod), "--config", str(tmp_path)])
+    assert "'exclude'" in r.stderr
+
+
+@pytest.mark.unit
+def test_edit_hook_leaves_docstring_rules_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from jaxlint.hooks import edit_hook
+
+    mod = _project(tmp_path, '[tool.jaxlint]\ncache-dir = "cache"\n')
+    payload = {"tool_name": "Edit", "tool_input": {"file_path": str(mod)}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    edit_hook.main()
+    out = capsys.readouterr().out
+    assert "JL010" in out and "JD001" not in out and "JL005" not in out

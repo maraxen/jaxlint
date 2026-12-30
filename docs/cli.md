@@ -11,13 +11,13 @@ If no subcommand is given, Typer shows help (`no_args_is_help`).
 
 ## `jaxlint check`
 
-Run performance (AST) sensors and, unless disabled, docstring sections + MathJax checks.
+Run the JAX rules (AST) and, when asked for, the docstring section and MathJax rules.
 
 | Option | Description |
 |--------|-------------|
 | `PATHS...` | Files or directories (`*.py` discovered under directories). |
 | `--doc` / `--no-doc` | Run or skip the docstring and MathJax rules (`JD`, `JM`). Without either flag they run only when `select` names them. |
-| `--no-perf` | Skip AST performance sensors. |
+| `--no-perf` | Skip the JAX rules and run the docstring and MathJax rules only. |
 | `--format`, `-f` | `text` (default), `compact` (one line per diagnostic: `path:line:col: severity: message (rule_id)`), `json`, `github`, **`sarif`** ([SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html), alias `sarif-2.1.0` — best-effort; not validated for GitHub Advanced Security), or **`rich`** (table layout via [Rich](https://rich.readthedocs.io/); uses plain box drawing when stdout is not a TTY). |
 | `--config` | Config file (`jaxlint.toml` / `pyproject.toml`) or directory to search from. |
 | `--select` | Comma-separated rule ID **prefixes**; overrides config `select`. |

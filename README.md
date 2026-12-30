@@ -26,7 +26,7 @@ Published builds (**HTML**, **PDF**, **htmlzip** per version):
 
 ## CLI
 
-- `jaxlint check [PATHS]...` — performance sensors (AST) plus doc section and MathJax checks by default
+- `jaxlint check [PATHS]...` — JAX rules (AST); add `--doc`, or name `JD`/`JM` in `select`, for doc section and MathJax checks
 - `jaxlint doc [PATHS]...` — doc sections + MathJax only
 - `jaxlint score [PATHS]...` — rubric scores for docstrings (optional `--jsonl`, `--baseline`)
 - `jaxlint rules` — list rule IDs

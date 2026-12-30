@@ -34,7 +34,7 @@ Parsed keys live in `LintConfig` (`jaxlint.core.config`). TOML keys use **kebab-
 | `docstring-style` | string | `"numpy"` | Passed to the docstring style validator (Griffe-backed). |
 | `required-sections` | list of strings | `["Parameters", "Returns"]` | Section titles required in public APIs (see JD002). |
 | `section-order` | list of strings | `Parameters`, `Returns`, `Raises`, `Examples`, `Pseudocode`, `Hardware Notes` | Canonical order for JD003 warnings. |
-| `strict-shapes` | bool | `false` | JL005 (`.shape` inside a kernel) is off by default. `true` turns it on as an **error**; `JL005` in `select` turns it on as a warning (the prefix `JL` does not). |
+| `strict-shapes` | bool | `false` | JL005 (`.shape` inside a kernel) is off by default. `true` turns it on as an **error**; `JL005` in `select` turns it on as a warning (the prefix `JL` does not). A `severity-overrides` entry changes its severity but does not turn it on. |
 | `host-loop-jnp-ops` | bool | `false` | If `true`, JL020 also treats `jnp.*` calls inside a host loop as per-element dispatch (noisy; off by default). By default JL020 only considers module-local jit-decorated names. Included in the cache key. |
 | `host-sync-everywhere` | bool | `false` | JL023 (per-iteration host sync) fires only on paths with a `src` component by default. If `true`, it also fires on every linted file. |
 | `rubric-threshold` | float | `0.75` | Default threshold for `jaxlint score`. |
@@ -51,11 +51,11 @@ Matching is implemented by `pattern_matches` in `jaxlint.core.config`:
 - Exact: `JL001` matches only `JL001`.
 - Prefix: a pattern ending with `*` matches rule ids that **start with** the prefix before `*`. Example: `JL` matches every id starting with `JL`; `JL*` does the same.
 
-`per-file-ignores` keys are globs relative to the directory of the config file: `"src/**"`, `"tests/**"`, `"scripts/run.py"`. `*` also matches `/`, and `**/` also matches no directory, so `"src/**/*.py"` covers `src/a.py`. A glob is also tried against the path as jaxlint prints it (absolute for `check`), so `"*tests/*"` works for files outside that directory. Values can be a **single string** or a **list of strings**; each entry uses the same pattern rules as `ignore`.
+`per-file-ignores` keys are globs relative to the directory of the config file: `"src/**"`, `"tests/**"`, `"scripts/run.py"`. `*` stays within one directory and `**` spans any number of them, including none: `"src/*.py"` covers `src/a.py` only, `"src/**/*.py"` covers every Python file under `src`. A glob is also tried with plain `fnmatch` against the path as jaxlint prints it (absolute for `check`), where `*` matches `/` too, so `"*tests/*"` works for files outside that directory. Values can be a **single string** or a **list of strings**; each entry uses the same pattern rules as `ignore`.
 
 ### Unknown keys
 
-A key that is not in the table above has no effect. `jaxlint check`, `doc` and `score` print a warning on stderr that names it and the closest valid key; the exit code does not change. Keys use hyphens: `per_file_ignores` is not `per-file-ignores`.
+A key that is not in the table above has no effect. `jaxlint check`, `doc` and `score` print a warning on stderr that names it and the closest valid key; the exit code does not change. They also warn about settings in `jaxlint.toml` outside the `[jaxlint]` table and about a misspelled `[tool.jaxlint]`. The language server logs the same warnings. Keys use hyphens: `per_file_ignores` is not `per-file-ignores`.
 
 ## Examples
 

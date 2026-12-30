@@ -97,6 +97,8 @@ def check_cmd(
         cfg = replace(cfg, select=frozenset(s.strip() for s in select.split(",") if s.strip()))
     if ignore:
         cfg = replace(cfg, ignore=frozenset(s.strip() for s in ignore.split(",") if s.strip()))
+    if no_perf and doc is None:
+        doc = True  # the docstring rules are all that is left to run
     effective_cache = cache_dir.resolve() if cache_dir is not None else cfg.cache_dir
     try:
         diags = run_checks(

@@ -1,6 +1,6 @@
 # Language Server (`jaxlint[lsp]`)
 
-jaxlint ships an optional **diagnostics-only** language server for editors that speak LSP over **stdio**. This is **v1** scope: publish diagnostics from the same rules as **`jaxlint check`** (performance sensors, doc sections, MathJax). **Formatting, code actions, completions, and HLO analysis are out of scope** for the server.
+jaxlint ships an optional **diagnostics-only** language server for editors that speak LSP over **stdio**. This is **v1** scope: publish diagnostics from the same rules as **`jaxlint check`**: the JAX rules, plus the docstring and MathJax rules when `select` in the config names `JD` or `JM`. **Formatting, code actions, completions, and HLO analysis are out of scope** for the server.
 
 ## Install
 

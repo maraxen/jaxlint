@@ -10,6 +10,7 @@ from __future__ import annotations
 import difflib
 import fnmatch
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 import tomllib
 from typing import Any
@@ -247,6 +248,22 @@ def _unknown_key_warnings(
     return tuple(out)
 
 
+def _misplaced_table_warnings(data: dict[str, Any], path: Path) -> tuple[str, ...]:
+    """Settings written outside the jaxlint table, or under a misspelled table name."""
+    out: list[str] = []
+    if path.name == "jaxlint.toml":
+        out += [
+            f"{path}: {key!r} is outside the [jaxlint] table, so it is ignored"
+            for key in data
+            if key not in ("jaxlint", "tool")
+        ]
+    tool = data.get("tool")
+    for key in tool if isinstance(tool, dict) else ():
+        if key != "jaxlint" and difflib.SequenceMatcher(None, key.lower(), "jaxlint").ratio() > 0.85:
+            out.append(f"{path}: [tool.{key}] is ignored; did you mean [tool.jaxlint]?")
+    return tuple(out)
+
+
 def _lint_config_from_raw(raw: dict[str, Any], path: Path, *, section_label: str) -> LintConfig:
     sel = raw.get("select")
     ign = raw.get("ignore")
@@ -297,7 +314,8 @@ def _lint_config_from_raw(raw: dict[str, Any], path: Path, *, section_label: str
 def _parse_tool_jaxlint(path: Path) -> LintConfig:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     raw, section_label = _resolve_lint_raw_table(path, data)
-    return _lint_config_from_raw(raw, path, section_label=section_label)
+    cfg = _lint_config_from_raw(raw, path, section_label=section_label)
+    return replace(cfg, warnings=_misplaced_table_warnings(data, path) + cfg.warnings)
 
 
 def pattern_matches(rule_id: str, pattern: str) -> bool:
@@ -339,18 +357,34 @@ def _shape_rule_wanted(cfg: LintConfig) -> bool:
     return cfg.strict_shapes or any(p.rstrip("*") == "JL005" for p in cfg.select)
 
 
+@lru_cache(maxsize=4096)
+def _parts_below(file_path: Path, config_dir: Path) -> tuple[str, ...]:
+    """Path components of ``file_path`` below ``config_dir``; empty when it is not below it."""
+    resolved, root = file_path.resolve(), config_dir.resolve()
+    return resolved.relative_to(root).parts if resolved.is_relative_to(root) else ()
+
+
+def _match_parts(parts: tuple[str, ...], globs: tuple[str, ...]) -> bool:
+    if not globs:
+        return not parts
+    if globs[0] == "**":
+        if len(globs) == 1:
+            return bool(parts)
+        return any(_match_parts(parts[i:], globs[1:]) for i in range(len(parts)))
+    return bool(parts) and fnmatch.fnmatch(parts[0], globs[0]) and _match_parts(parts[1:], globs[1:])
+
+
 def _matches_glob(file_path: Path, config_dir: Path | None, glob: str) -> bool:
     """Match ``glob`` against the path relative to ``config_dir``, or against the path as given.
 
-    ``**/`` also matches no directory at all, so ``src/**/*.py`` covers ``src/a.py``.
+    Relative to ``config_dir``, ``*`` stays within one directory and ``**`` spans any number of
+    them, including none. Against the path as given, plain ``fnmatch`` rules apply.
     """
-    names = [str(file_path)]
-    if config_dir is not None:
-        resolved, root = file_path.resolve(), config_dir.resolve()
-        if resolved.is_relative_to(root):
-            names.append(resolved.relative_to(root).as_posix())
-    globs = {glob, glob.replace("**/", "")}
-    return any(fnmatch.fnmatch(name, g) for name in names for g in globs)
+    if fnmatch.fnmatch(str(file_path), glob):
+        return True
+    if config_dir is None:
+        return False
+    return _match_parts(_parts_below(file_path.absolute(), config_dir), tuple(glob.split("/")))
 
 
 def rule_enabled(rule_id: str, cfg: LintConfig, file_path: Path) -> bool:

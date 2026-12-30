@@ -6,11 +6,12 @@ Notable changes to jaxlint are listed here. Versions match the `version` field i
 
 **`jaxlint check` now runs fewer rules by default.** To get the 0.4.5 rule set back, set `select = ["JL", "JL005", "JD", "JM"]`. If your CI relies on docstring findings, do this before you upgrade: without it they stop being reported and nothing fails.
 
-- **Docstring and MathJax rules (`JD`, `JM`) are opt-in in `check`,** the editor, the MCP tool and the edit hook. They run with `--doc` or when `select` names them. `--no-doc` still works, and `jaxlint doc` is unchanged. On three real JAX projects they were 97% of all findings.
+- **Docstring and MathJax rules (`JD`, `JM`) are opt-in in `check`,** the editor, the MCP tool and the edit hook. They run with `--doc` or when `select` names them. `--no-doc` still works, and `jaxlint doc` and `check --no-perf` still run them. On three real JAX projects they were 97% of all findings.
 - **JL005 (`.shape` in a kernel) is opt-in.** `strict-shapes = true` turns it on as an error, `JL005` in `select` as a warning. The prefix `JL` does not turn it on.
 - **JL010** no longer flags a dtype comparison (`dtype == jnp.float64`) or an arm of a conditional that picks a precision (`jnp.float64 if x64 else jnp.float32`).
-- **Fixed: `per-file-ignores` globs such as `"src/**"` and `"tests/**"` never matched** in `check`, because they were compared with absolute paths. They are now relative to the config file's directory. Findings you meant to ignore will disappear.
-- **Fixed: an unknown config key was ignored without a message.** `check`, `doc` and `score` now warn on stderr, for example for `per_file_ignores` (the key is `per-file-ignores`). The exit code does not change. The `using-jaxlint` skill showed the wrong spelling.
+- **Fixed: `per-file-ignores` globs such as `"src/**"` and `"tests/**"` never matched** in `check`, because they were compared with absolute paths. They are now relative to the config file's directory. Findings you meant to ignore will disappear. In these globs `*` stays within one directory and `**` spans any number; globs that matched before still match.
+- **Fixed: an unknown config key was ignored without a message.** `check`, `doc` and `score` now warn on stderr, for example for `per_file_ignores` (the key is `per-file-ignores`). The same goes for settings outside the `[jaxlint]` table and a misspelled `[tool.jaxlint]`. The exit code does not change. The `using-jaxlint` skill showed the wrong spelling.
+- **Library:** `run_checks` and `diagnostics_for_python_source` follow the config too: `doc` and `mathjx` now default to `None` instead of `True`.
 - **MCP:** `jaxlint_check` with `structured=true` lists those warnings in `meta.config_warnings`.
 - **CI:** the findings diff runs with default settings, so it shows changes to the defaults.
 

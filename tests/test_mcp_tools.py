@@ -132,3 +132,15 @@ def test_check_path_with_cache_dir_smoke(tmp_path: Path, fixtures_dir: Path) -> 
     payload = json.loads(out)
     assert payload["success"] is True
     assert payload["meta"]["cache_dir"] == str(cache)
+
+
+def test_check_follows_config_defaults_and_reports_config_warnings(tmp_path: Path) -> None:
+    (tmp_path / "jaxlint.toml").write_text("[jaxlint]\nexclude = []\n", encoding="utf-8")
+    source = "import jax.numpy as jnp\n\n\ndef f(x):\n    return x.astype(jnp.float64)\n"
+    path = tmp_path / "m.py"
+    path.write_text(source, encoding="utf-8")
+    for args in (([str(path)], None, "snippet.py"), (None, source, str(path))):
+        payload = json.loads(jaxlint_check_impl(*args, structured=True))
+        assert [d["rule_id"] for d in payload["diagnostics"]] == ["JL010"]
+        assert len(payload["meta"]["config_warnings"]) == 1
+        assert "'exclude'" in payload["meta"]["config_warnings"][0]
