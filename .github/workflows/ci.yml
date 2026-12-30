@@ -137,8 +137,6 @@ jobs:
     env:
       PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BASE_ROOT: ${{ runner.temp }}/base
-      CORPUS_DEST: ${{ runner.temp }}/corpus
     steps:
       - uses: actions/checkout@v4
         with:
@@ -157,16 +155,16 @@ jobs:
         run: |
           set -euo pipefail
           merge_base="$(git merge-base "$PR_BASE_SHA" "$PR_HEAD_SHA")"
-          mkdir -p "$BASE_ROOT"
-          git archive "$merge_base" src | tar -x -C "$BASE_ROOT"
+          mkdir -p "$RUNNER_TEMP/base"
+          git archive "$merge_base" src | tar -x -C "$RUNNER_TEMP/base"
 
       - name: Fetch pinned corpus
-        run: uv run python scripts/corpus_diff.py fetch --corpus scripts/corpus.toml --dest "$CORPUS_DEST"
+        run: uv run python scripts/corpus_diff.py fetch --corpus scripts/corpus.toml --dest "$RUNNER_TEMP/corpus"
 
       - name: Findings diff (base vs head)
         run: >-
           uv run python scripts/corpus_diff.py diff
-          --base "$BASE_ROOT/src" --head src
-          --corpus scripts/corpus.toml --dest "$CORPUS_DEST"
+          --base "$RUNNER_TEMP/base/src" --head src
+          --corpus scripts/corpus.toml --dest "$RUNNER_TEMP/corpus"
           --summary "$GITHUB_STEP_SUMMARY"
 
