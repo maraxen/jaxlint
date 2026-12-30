@@ -25,7 +25,7 @@ Notable changes to jaxlint are listed here. Versions match the `version` field i
 
 - **LSP:** Server-side debounce and cancellation for **`textDocument/didChange`**: environment variable **`JAXLINT_LSP_DEBOUNCE_MS`** (default **200** ms; **`0`** disables debounce and restores the previous immediate, sequential behaviour). Per-file **canonical URI** state: cancel prior debounced **asyncio** work, **generation** guard so superseded runs do not publish, **`didClose`** invalidation and **empty** diagnostics, live buffer read in the **thread worker** after debounce. See [Language server](lsp.md).
 
-## Unreleased
+## 0.4.5
 
 - **JL024 (new, warning):** flags one `jax.random` key drawn from twice in a scope without a `split` or `fold_in` in between (the second draw, or a `split`, of a key already consumed), and a draw from one key on every pass of a loop. The draws are correlated, so the rule is a WARNING and not an error. The CLI still exits 0 on warnings, but a CI step that fails on any diagnostic, or on warnings, will now fail on existing code that reuses a key. To ignore it, add the rule to `ignore` in `[jaxlint]`, or per file under `[jaxlint.per-file-ignores]`, for example `"tests/**" = ["JL024"]`. A deliberate reuse (common random numbers) can be silenced inline with `# jaxlint: ignore[JL024]`.
 - **JL003:** A `for` loop over at most 16 items fixed in the source (`range(3)`, a literal tuple or list, `enumerate` or `zip` of those) is no longer an error.

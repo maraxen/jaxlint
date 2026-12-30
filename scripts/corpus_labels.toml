@@ -35,3 +35,27 @@ path = "src/prolix/openmm/context.py"
 line = 4865
 verdict = "wrong"
 note = "loop over a static Python sequence of force objects, valid unrolling"
+
+[[label]]
+rule = "JL024"
+project = "aminx"
+path = "src/aminx/training/trainer.py"
+line = 537
+verdict = "right"
+note = "same key as the noise draw on line 506"
+
+[[label]]
+rule = "JL024"
+project = "aminx"
+path = "src/aminx/training/trainer.py"
+line = 538
+verdict = "right"
+note = "same key as the noise draw on line 506"
+
+[[label]]
+rule = "JL024"
+project = "aminx"
+path = "src/aminx/training/trainer.py"
+line = 774
+verdict = "right"
+note = "same key as the timestep draw on line 772"
