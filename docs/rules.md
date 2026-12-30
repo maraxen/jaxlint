@@ -6,7 +6,7 @@ Configure rules via **`[jaxlint]`** / **`[tool.jaxlint]`** (see [configuration.m
 
 | ID | Severity | When it fires | Example fixture |
 |----|----------|----------------|----------------|
-| JL001 | error | `.at[].set()` result immediately subscripted | `tests/fixtures/jl001_scatter_gather.py` |
+| JL001 | error | `.at[].set()` on an existing array, read by subscript in the immediately next statement (or the same expression) | `tests/fixtures/jl001_scatter_gather.py` |
 | JL002 | warning | `@jax.jit` on a very small helper body | `tests/fixtures/jl002_short_jit.py` |
 | JL003 | error | Python `for`/`while` inside `@jax.jit` / `@jax.grad` | `tests/fixtures/jl003_loop_kernel.py` |
 | JL004 | error | `print`/`open`-style side effects in a kernel | `tests/fixtures/jl004_side_effect.py` |
@@ -48,7 +48,7 @@ z = x / 3  # jaxlint: ignore            (bare: all rules on this line)
 
 | ID | Description |
 |----|-------------|
-| JL001 | Scatter+gather anti-pattern: `.at[].set()` then immediate slice/subscript on the result. |
+| JL001 | Scatter+gather anti-pattern: `.at[].set()` on an existing array (a name or attribute such as `self.h`, not a call like `jnp.empty(n)` or a subscripted base), then an immediate subscript read of the result in the next statement or the same expression. |
 | JL002 | Short function has `@jax.jit` — may block fusion if used repeatedly as an inner helper. |
 | JL003 | Python `for`/`while` traced inside JAX transforms without `scan`/structured loops. |
 | JL004 | Side effects (`print`, `open`, …) referenced inside kernels. |
