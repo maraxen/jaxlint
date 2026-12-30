@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 import tomllib
-from typing import Any
+from typing import Any, NoReturn
 
 from jaxlint.core.diagnostic import Diagnostic, Severity
 from jaxlint.core.rules import KNOWN_RULE_IDS
@@ -235,6 +235,54 @@ def _parse_sarif_rule_docs_base(
     return s
 
 
+class _Reader:
+    """Typed access to one jaxlint table; a value of the wrong type raises ``ValueError``."""
+
+    def __init__(self, raw: dict[str, Any], path: Path, section_label: str) -> None:
+        self._raw = raw
+        self._where = f"{path}: {section_label}"
+
+    def _fail(self, key: str, expected: str, value: object) -> NoReturn:
+        raise ValueError(f"{self._where} {key} must be {expected}, got {value!r}")
+
+    def flag(self, key: str) -> bool:
+        value = self._raw.get(key, False)
+        if not isinstance(value, bool):
+            self._fail(key, "true or false", value)
+        return value
+
+    def number(self, key: str, default: float) -> float:
+        value = self._raw.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            self._fail(key, "a number", value)
+        return float(value)
+
+    def text(self, key: str, default: str) -> str:
+        value = self._raw.get(key, default)
+        if not isinstance(value, str):
+            self._fail(key, "a string", value)
+        return value
+
+    def strings(self, key: str) -> tuple[str, ...]:
+        return self._as_strings(key, self._raw.get(key, []))
+
+    def string_lists(self, key: str) -> dict[str, tuple[str, ...]]:
+        table = self._raw.get(key, {})
+        if not isinstance(table, dict):
+            self._fail(key, "a table of globs", table)
+        return {k: self._as_strings(f"{key}[{k!r}]", v) for k, v in table.items()}
+
+    def _as_strings(self, key: str, value: object) -> tuple[str, ...]:
+        """A single string counts as a one-entry list."""
+        if isinstance(value, str):
+            return (value,)
+        if isinstance(value, list):
+            entries = tuple(v for v in value if isinstance(v, str))
+            if len(entries) == len(value):
+                return entries
+        self._fail(key, "a string or a list of strings", value)
+
+
 def _unknown_key_warnings(
     raw: dict[str, Any], path: Path, *, section_label: str
 ) -> tuple[str, ...]:
@@ -265,9 +313,7 @@ def _misplaced_table_warnings(data: dict[str, Any], path: Path) -> tuple[str, ..
 
 
 def _lint_config_from_raw(raw: dict[str, Any], path: Path, *, section_label: str) -> LintConfig:
-    sel = raw.get("select")
-    ign = raw.get("ignore")
-
+    read = _Reader(raw, path, section_label)
     so_raw = raw.get("severity-overrides")
     if so_raw is not None and not isinstance(so_raw, dict):
         msg = (
@@ -285,28 +331,26 @@ def _lint_config_from_raw(raw: dict[str, Any], path: Path, *, section_label: str
     )
 
     cfg = LintConfig(
-        select=frozenset(sel) if sel else frozenset(),
-        ignore=frozenset(ign) if ign else frozenset(),
-        docstring_style=raw.get("docstring-style", "numpy"),
-        required_sections=tuple(raw.get("required-sections") or DEFAULT_REQUIRED_SECTIONS),
-        section_order=tuple(raw.get("section-order") or SECTION_ORDER_DEFAULT),
-        strict_shapes=bool(raw.get("strict-shapes", False)),
-        host_loop_jnp_ops=bool(raw.get("host-loop-jnp-ops", False)),
-        host_sync_everywhere=bool(raw.get("host-sync-everywhere", False)),
-        rubric_threshold=float(raw.get("rubric-threshold", 0.75)),
+        select=frozenset(read.strings("select")),
+        ignore=frozenset(read.strings("ignore")),
+        docstring_style=read.text("docstring-style", "numpy"),
+        required_sections=read.strings("required-sections") or DEFAULT_REQUIRED_SECTIONS,
+        section_order=read.strings("section-order") or SECTION_ORDER_DEFAULT,
+        strict_shapes=read.flag("strict-shapes"),
+        host_loop_jnp_ops=read.flag("host-loop-jnp-ops"),
+        host_sync_everywhere=read.flag("host-sync-everywhere"),
+        rubric_threshold=read.number("rubric-threshold", 0.75),
+        per_file_ignores=read.string_lists("per-file-ignores"),
         severity_overrides=severity_overrides,
         sarif_rule_docs_base=sarif_rule_docs_base,
-        hook_block_on_error=bool(raw.get("hook-block-on-error", False)),
+        hook_block_on_error=read.flag("hook-block-on-error"),
         config_dir=path.resolve().parent,
         warnings=_unknown_key_warnings(raw, path, section_label=section_label),
     )
 
-    pf = raw.get("per-file-ignores") or {}
-    cfg.per_file_ignores = {k: tuple(v) if isinstance(v, list) else (v,) for k, v in pf.items()}
-
-    cd_raw = raw.get("cache-dir")
-    if cd_raw:
-        p = Path(str(cd_raw))
+    cache_dir = read.text("cache-dir", "")
+    if cache_dir:
+        p = Path(cache_dir)
         cfg.cache_dir = p.resolve() if p.is_absolute() else (path.parent / p).resolve()
     return cfg
 

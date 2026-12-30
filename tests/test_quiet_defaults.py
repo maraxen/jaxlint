@@ -284,3 +284,61 @@ def test_edit_hook_leaves_docstring_rules_off(
     edit_hook.main()
     out = capsys.readouterr().out
     assert "JL010" in out and "JD001" not in out and "JL005" not in out
+
+
+# --- wrongly typed settings ----------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_a_single_string_is_a_one_entry_list(tmp_path: Path) -> None:
+    config = (
+        'select = "JD"\nignore = "JL012"\nrequired-sections = "Returns"\nsection-order = "Raises"\n'
+    )
+    (tmp_path / "jaxlint.toml").write_text("[jaxlint]\n" + config, encoding="utf-8")
+    cfg = load_config(tmp_path)
+    assert cfg.select == {"JD"} and cfg.ignore == {"JL012"}
+    assert cfg.required_sections == ("Returns",) and cfg.section_order == ("Raises",)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "select = 3",
+        'select = ["JL", 3]',
+        "ignore = { JL012 = true }",
+        "required-sections = false",
+        "section-order = 1",
+        "docstring-style = 1",
+        'strict-shapes = "no"',
+        "host-loop-jnp-ops = 0",
+        'host-sync-everywhere = "false"',
+        'hook-block-on-error = "false"',
+        'rubric-threshold = "a"',
+        "rubric-threshold = true",
+        'per-file-ignores = ["x"]',
+        'per-file-ignores = { "a.py" = 3 }',
+        "cache-dir = 1",
+        "severity-overrides = []",
+    ],
+)
+def test_wrong_type_is_a_clear_error(tmp_path: Path, setting: str) -> None:
+    mod = _project(tmp_path, f"[jaxlint]\n{setting}\n", "jaxlint.toml")
+    for command in ("check", "doc", "score"):
+        r = runner.invoke(app, [command, str(mod), "--config", str(tmp_path)])
+        assert r.exit_code == 2 and isinstance(r.exception, SystemExit)
+        assert setting.split(" ")[0] in r.stderr and "jaxlint.toml" in r.stderr
+        assert r.stdout == ""
+
+
+@pytest.mark.unit
+def test_edit_hook_survives_a_broken_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from jaxlint.hooks import edit_hook
+
+    mod = _project(tmp_path, '[tool.jaxlint]\nstrict-shapes = "no"\n')
+    payload = {"tool_name": "Edit", "tool_input": {"file_path": str(mod)}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    assert edit_hook.main() == 0
+    assert capsys.readouterr().out == ""
