@@ -46,7 +46,15 @@ def _kernel(body: str, params: str = "x, d, ok") -> str:
         "safe = d\nsafe += 1e-8\nreturn x / safe",
         "if flag:\n    safe = d + 1e-8\nelse:\n    safe = 1.0\n    return x\nreturn x / (safe + eps)",
         "for _ in range(2):\n    safe = d + eps\n    x = x / safe\nreturn x",
-        "def g(y):\n    return y / (d + EPS)\nreturn g(x)",
+        "@jax.jit\ndef g(y):\n    return y / (d + EPS)\nreturn g(x)",
+        "return x / max(n - 1, 1)",
+        "return x / jax.lax.max(d, 1e-6)",
+        "return x / d.clip(1e-6, 1.0)",
+        "return x / d.clip(min=1e-6)",
+        "if flag:\n    s = 1.0\nelse:\n    s = 2.0\nreturn x / s",
+        "try:\n    s = d + eps\nfinally:\n    pass\nreturn x / s",
+        "with ctx():\n    s = d + eps\nreturn x / s",
+        "s = d + eps\nreturn jax.vmap(lambda y: y / s)(x)",
     ],
 )
 def test_jl012_guarded_divisor(body: str) -> None:
@@ -81,6 +89,20 @@ def test_jl012_guarded_divisor(body: str) -> None:
         "safe = safe_of(d)\nreturn x / safe",
         "EPSILON_LIKE = d\nreturn x / EPSILON_LIKE",
         "LIMIT = d\nreturn x / (x + LIMIT)",
+        "return x / d.clip(0, 1)",
+        "return x / d.clip(-1.0, 1.0)",
+        "return x / jnp.max(d, 1)",
+        "return x / jnp.where(ok, 1.0, jnp.zeros_like(d))",
+        "return x / jnp.where(ok, 1.0, SCALE)",
+        "eps = 0.0\nreturn x / (d + eps)",
+        "return jax.vmap(lambda y: (s := y) + y / s)(x)",
+        "s = 1.0\ny = (s := d) + x / s\nreturn y",
+        "s = 1.0\nreturn [x / s for s in d]",
+        "s = 1.0\nfor s in d:\n    x = x / s\nreturn x",
+        "s = 1.0\nmatch d:\n    case [s]:\n        return x / s",
+        "if ok is None:\n    ok = 1.0\n@jax.jit\ndef g(y):\n    return y / ok\nreturn g(x)",
+        "s = 1.0\n@jax.jit\ndef g(y):\n    return y / s\ns = d\nreturn g(x)",
+        "@jax.jit\ndef g(y, w=1.0 / N):\n    N = 2\n    return y\nreturn g(x)",
     ],
 )
 def test_jl012_unguarded_divisor(body: str) -> None:
@@ -90,6 +112,26 @@ def test_jl012_unguarded_divisor(body: str) -> None:
 @pytest.mark.unit
 def test_jl012_name_that_refers_to_itself_terminates() -> None:
     assert _lines("JL012", _kernel("while ok:\n    d = d\n    x = x / d\nreturn x")) != []
+
+
+@pytest.mark.unit
+def test_jl012_division_in_a_default_argument() -> None:
+    source = "import jax\n\n\n@jax.jit\ndef f(x, y=1.0 / N):\n    N = 2\n    return x\n"
+    assert _lines("JL012", source) == [5]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "body",
+    [
+        "a = 1.0\n" + "if ok:\n    a = a * 2.0\n" * 60 + "return x / a",
+        "a0 = d\n" + "".join(f"a{i + 1} = a{i}\n" for i in range(600)) + "return x / a600",
+        "\n".join(["x = x / d"] * 1000) + "\nreturn x",
+    ],
+)
+@pytest.mark.timeout(20)
+def test_jl012_long_functions_stay_fast(body: str) -> None:
+    _lines("JL012", _kernel(body))
 
 
 _LOOP_HEAD = "import time\nimport jax\nimport numpy as np\n\n\n"
@@ -110,6 +152,10 @@ _LOOP_HEAD = "import time\nimport jax\nimport numpy as np\n\n\n"
         ("for i in range(n_reps):\n    out.append(shift(box, i))", True),
         ("for b in range(n_boot):\n    out[b] = stat(rng.permutation(x))", True),
         ("for b in range(n_boot):\n    total += stat(x, b)", True),
+        ("for b in range(n_boot):\n    out = np.append(out, stat(x, b))", True),
+        ("for b in range(n_boot):\n    r = stat(x, b)\n    out[b] = r\n    s0 = max(s0, r)", True),
+        ("for b in range(n_boot):\n    out[b] = stat(x, b)\n    s0 += 1\n    print(s0)", True),
+        ("for i in range(n_samples_per_edge):\n    out.append(shift(box, i))", True),
     ],
 )
 def test_jl021_name_rule(body: str, flagged: bool) -> None:

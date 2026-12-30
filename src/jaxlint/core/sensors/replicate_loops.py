@@ -10,8 +10,8 @@ signals add recall for loops the name rule misses (one diagnostic per loop, seve
   where ``K`` is split-derived, or a ``keys``-like parameter in a module that imports JAX.
 
 Guards: a loop that carries state (an iteration reads a name before setting it, and the body sets
-that name; advancing a key with ``split`` or ``fold_in`` does not count) is skipped; S2 and S3 do not
-apply inside ``__init__`` or ``__post_init__``. The name rule also skips loops that read a stopwatch
+that name; advancing a key with ``split`` or ``fold_in`` does not count) is skipped, for the name
+rule only when a call computes from that value; S2 and S3 do not apply inside ``__init__`` or ``__post_init__``. The name rule also skips loops that read a stopwatch
 and names that count spatial copies (``n_reps_per_dim``). Loops inside a JIT/GRAD kernel are skipped.
 """
 
@@ -31,7 +31,11 @@ _REPLICATE_RE = re.compile(
     r"|n_?trial|n_?seed|n_?sample",
     re.IGNORECASE,
 )
-_SPATIAL_RE = re.compile(r"_per_(?:dim|axis|side|cell|edge)", re.IGNORECASE)  # tiles, not replicates
+# Copies of a box along an axis, such as ``n_reps_per_dim``: tiles, not replicates.
+_SPATIAL_RE = re.compile(r"rep(?:s|licas?|licates?)?_per_(?:dim|axis|side)", re.IGNORECASE)
+_COLLECTING: frozenset[str] = frozenset(
+    {"append", "concatenate", "stack", "hstack", "vstack", "maximum", "minimum"}
+)
 _STOPWATCH: frozenset[str] = frozenset({"time.perf_counter", "time.perf_counter_ns"})
 _RESTART_RE = re.compile(r"(?:^|_)n_?(inits?|restarts?)$", re.IGNORECASE)
 _KEY_PARAM_RE = re.compile(r"(?:sub)?keys|\w*_keys")  # matched with fullmatch
@@ -167,7 +171,7 @@ class ReplicateLoopSensor(ast.NodeVisitor):
                 name in self._replicate_flags
                 or _SPATIAL_RE.search(name) is not None
                 or _is_benchmark(loop, self.aliases)
-                or _carries_state(loop, self.aliases)
+                or _is_chain(loop, self.aliases)
             )
             return None if skip else _Flag(name, False, False)
         flag = self._signal_flag(loop)
@@ -542,6 +546,26 @@ def _carries_state(loop: ast.For, aliases: dict[str, str]) -> bool:
     reads = _IterationReads(aliases)
     reads.block(loop.body, _stored(loop.target))
     return bool(reads.early & reads.bound) or _chains_through_array(loop.body)
+
+
+def _is_chain(loop: ast.For, aliases: dict[str, str]) -> bool:
+    """True when an iteration computes from what an earlier one set, as in ``s = step(s)``.
+
+    Narrower than :func:`_carries_state`: collecting results (``res = np.append(res, stat(x))``,
+    ``best = max(best, r)``, ``count = count + 1``) leaves the iterations independent.
+    """
+    reads = _IterationReads(aliases)
+    reads.block(loop.body, _stored(loop.target))
+    carried = reads.early & reads.bound
+    for call in (n for stmt in loop.body for n in ast.walk(stmt) if isinstance(n, ast.Call)):
+        parts = _chain_parts(call.func)
+        if _is_trivial_callee(call.func) or (parts and parts[0] in _COLLECTING):
+            continue
+        # Only the operands themselves: ``f(g(s))`` is judged at ``g``.
+        operands = [call.func, *call.args, *(k.value for k in call.keywords)]
+        if any(carried & _loaded(operand, aliases) for operand in operands):
+            return True
+    return _chains_through_array(loop.body)
 
 
 def _indexed_names(body: list[ast.stmt], index: str) -> list[str]:

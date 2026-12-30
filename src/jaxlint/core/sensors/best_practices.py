@@ -6,21 +6,22 @@ import ast
 from pathlib import Path
 
 from jaxlint.core.diagnostic import Diagnostic, Severity
-from jaxlint.core.sensors._nonzero import is_guarded
+from jaxlint.core.sensors._nonzero import NonzeroChecker
 
 
 def best_practices_diagnostics(tree: ast.Module, path: Path) -> list[Diagnostic]:
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
             setattr(child, "parent", node)  # noqa: B010
-    v = BestPracticesSensor(path)
+    v = BestPracticesSensor(path, NonzeroChecker(tree))
     v.visit(tree)
     return v.diagnostics
 
 
 class BestPracticesSensor(ast.NodeVisitor):
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, nonzero: NonzeroChecker):
         self.path = path
+        self._nonzero = nonzero
         self.diagnostics: list[Diagnostic] = []
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
@@ -51,7 +52,7 @@ class BestPracticesSensor(ast.NodeVisitor):
 
     def visit_BinOp(self, node: ast.BinOp) -> None:
         if isinstance(node.op, ast.Div) and _is_inside_kernel(node):
-            if not is_guarded(node.right):
+            if not self._nonzero.is_guarded(node.right):
                 self.diagnostics.append(
                     Diagnostic(
                         "JL012",

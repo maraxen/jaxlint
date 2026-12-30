@@ -273,9 +273,9 @@ class _Reader:
         return {k: self._as_strings(f"{key}[{k!r}]", v) for k, v in table.items()}
 
     def _as_strings(self, key: str, value: object) -> tuple[str, ...]:
-        """A single string counts as a one-entry list."""
+        """A single string counts as a one-entry list, an empty one as no entries."""
         if isinstance(value, str):
-            return (value,)
+            return (value,) if value else ()
         if isinstance(value, list):
             entries = tuple(v for v in value if isinstance(v, str))
             if len(entries) == len(value):
@@ -356,7 +356,10 @@ def _lint_config_from_raw(raw: dict[str, Any], path: Path, *, section_label: str
 
 
 def _parse_tool_jaxlint(path: Path) -> LintConfig:
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"{path}: not valid TOML: {e}") from e
     raw, section_label = _resolve_lint_raw_table(path, data)
     cfg = _lint_config_from_raw(raw, path, section_label=section_label)
     return replace(cfg, warnings=_misplaced_table_warnings(data, path) + cfg.warnings)

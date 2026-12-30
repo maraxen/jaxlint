@@ -301,6 +301,23 @@ def test_a_single_string_is_a_one_entry_list(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_an_empty_string_is_an_empty_list(tmp_path: Path) -> None:
+    config = 'select = ""\nignore = ""\nrequired-sections = ""\nsection-order = ""\n'
+    (tmp_path / "jaxlint.toml").write_text("[jaxlint]\n" + config, encoding="utf-8")
+    cfg, default = load_config(tmp_path), LintConfig()
+    assert cfg.select == cfg.ignore == frozenset()
+    assert cfg.required_sections == default.required_sections
+    assert cfg.section_order == default.section_order
+
+
+@pytest.mark.unit
+def test_invalid_toml_names_the_file(tmp_path: Path) -> None:
+    mod = _project(tmp_path, "[jaxlint\n", "jaxlint.toml")
+    r = runner.invoke(app, ["check", str(mod), "--config", str(tmp_path)])
+    assert r.exit_code == 2 and "jaxlint.toml: not valid TOML" in r.stderr
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     "setting",
     [
