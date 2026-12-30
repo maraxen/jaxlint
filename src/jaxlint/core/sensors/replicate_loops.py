@@ -380,21 +380,27 @@ def _loaded(expr: ast.AST, aliases: dict[str, str]) -> set[str]:
     Arguments of ``split`` and ``fold_in`` are left out (advancing a key is not carried state), and
     so are names bound inside ``expr`` by a lambda or comprehension.
     """
+    if isinstance(expr, ast.Call) and resolve_dotted(expr.func, aliases) in _KEY_OPS:
+        return set()
     loads: set[str] = set()
-    local: set[str] = set()
-    stack: list[ast.AST] = [expr]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, ast.Call) and resolve_dotted(node.func, aliases) in _KEY_OPS:
-            continue
-        if isinstance(node, ast.arg):
-            local.add(node.arg)
-        elif isinstance(node, ast.Name):
-            (loads if isinstance(node.ctx, ast.Load) else local).add(node.id)
-        elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
-            loads.add(ast.unparse(node))
-        stack.extend(ast.iter_child_nodes(node))
-    return loads - local
+    for child in ast.iter_child_nodes(expr):
+        loads |= _loaded(child, aliases)
+    if isinstance(expr, ast.Lambda):
+        loads -= {n.arg for n in ast.walk(expr.args) if isinstance(n, ast.arg)}
+    elif isinstance(expr, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+        for gen in expr.generators:
+            loads -= _stored(gen.target)
+    elif isinstance(expr, ast.Name) and isinstance(expr.ctx, ast.Load):
+        loads.add(expr.id)
+    elif isinstance(expr, ast.Attribute) and isinstance(expr.ctx, ast.Load):
+        loads.add(ast.unparse(expr))
+    return loads
+
+
+def _is_set(name: str, defined: set[str]) -> bool:
+    """True when ``name`` or an object it is an attribute of is in ``defined``."""
+    parts = name.split(".")
+    return any(".".join(parts[: i + 1]) in defined for i in range(len(parts)))
 
 
 def _stored(target: ast.expr) -> set[str]:
@@ -418,7 +424,8 @@ class _IterationReads:
 
     def _read(self, expr: ast.AST | None, defined: set[str]) -> None:
         if expr is not None:
-            self.early |= _loaded(expr, self.aliases) - defined
+            loads = _loaded(expr, self.aliases)
+            self.early |= {name for name in loads if not _is_set(name, defined)}
 
     def _bind(self, target: ast.expr, defined: set[str]) -> None:
         names = _stored(target)
@@ -450,17 +457,23 @@ class _IterationReads:
             then, other = set(defined), set(defined)
             self.block(stmt.body, then)
             self.block(stmt.orelse, other)
-            defined |= then & other
+            if _terminates(stmt.body):
+                defined |= other
+            elif _terminates(stmt.orelse):
+                defined |= then
+            else:
+                defined |= then & other
         elif isinstance(stmt, (ast.For, ast.AsyncFor)):
             self._read(stmt.iter, defined)
             inner = set(defined)
             self._bind(stmt.target, inner)
             self.block(stmt.body, inner)
-            self.block(stmt.orelse, set(defined))
+            defined |= inner  # assume the nested loop runs at least once
+            self.block(stmt.orelse, defined)
         elif isinstance(stmt, ast.While):
             self._read(stmt.test, defined)
-            self.block(stmt.body, set(defined))
-            self.block(stmt.orelse, set(defined))
+            self.block(stmt.body, defined)
+            self.block(stmt.orelse, defined)
         elif isinstance(stmt, (ast.With, ast.AsyncWith)):
             for item in stmt.items:
                 self._read(item.context_expr, defined)
@@ -482,6 +495,24 @@ class _IterationReads:
             self._read(stmt, defined)
 
 
+def _terminates(block: list[ast.stmt]) -> bool:
+    """True when control never runs past the end of ``block``."""
+    return bool(block) and isinstance(block[-1], (ast.Continue, ast.Break, ast.Return, ast.Raise))
+
+
+def _chains_through_array(body: list[ast.stmt]) -> bool:
+    """True when the body stores ``a[i]`` and reads ``a`` at an index it does not store."""
+    stores: set[tuple[str, str]] = set()
+    loads: set[tuple[str, str]] = set()
+    for stmt in body:
+        for node in ast.walk(stmt):
+            if isinstance(node, ast.Subscript):
+                found = loads if isinstance(node.ctx, ast.Load) else stores
+                found.add((ast.unparse(node.value), ast.unparse(node.slice)))
+    arrays = {array for array, _ in stores}
+    return any(array in arrays for array, _ in loads - stores)
+
+
 def _can_exit(stmt: ast.If) -> bool:
     exits = (ast.Break, ast.Return, ast.Raise)
     return any(
@@ -496,7 +527,7 @@ def _carries_state(loop: ast.For, aliases: dict[str, str]) -> bool:
     """True when an iteration reads a value that an earlier iteration set."""
     reads = _IterationReads(aliases)
     reads.block(loop.body, _stored(loop.target))
-    return bool(reads.early & reads.bound)
+    return bool(reads.early & reads.bound) or _chains_through_array(loop.body)
 
 
 def _indexed_names(body: list[ast.stmt], index: str) -> list[str]:

@@ -661,3 +661,56 @@ def test_zip_over_split_keys_flags() -> None:
         "    return out\n"
     )
     assert _lines(src) == [5]
+
+
+@pytest.mark.parametrize("inner", ["for b in data:", "while step(b):"])
+def test_restart_with_inner_training_loop_flags(inner: str) -> None:
+    src = (
+        "import jax\n"
+        "def f(n_restarts, init, step, b, data):\n"
+        "    losses = []\n"
+        "    for r in range(n_restarts):\n"
+        "        state = init(r)\n"
+        f"        {inner}\n"
+        "            state, loss = step(state, b)\n"
+        "        losses.append(loss)\n"
+        "    return losses\n"
+    )
+    assert _lines(src) == [4]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "        x[i + 1] = kernel(keys[i], x[i])\n",
+        "        prev = x[i - 1]\n        x[i] = kernel(keys[i], prev)\n",
+        "        g = jax.grad(lambda p: kernel(p, keys[i]))(p)\n        p = p - g\n        x[i] = g\n",
+    ],
+)
+def test_serial_chain_through_array_or_params_is_silent(body: str) -> None:
+    src = (
+        "import jax\n"
+        "def f(keys, n, x, p, kernel):\n"
+        "    for i in range(n):\n" + body + "    return x\n"
+    )
+    assert _lines(src) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "        x[i] = kernel(keys[i])\n        y.append(x[i])\n",
+        "        if p:\n            v = kernel(keys[i])\n        else:\n"
+        "            raise ValueError\n        y.append(v)\n",
+        "        if p:\n            continue\n        else:\n"
+        "            v = kernel(keys[i])\n        y.append(v)\n",
+        "        m = kernel(keys[i])\n        m.w = kernel(m.w)\n        y.append(m)\n",
+    ],
+)
+def test_independent_key_loops_flag(body: str) -> None:
+    src = (
+        "import jax\n"
+        "def f(keys, n, x, y, p, kernel):\n"
+        "    for i in range(n):\n" + body + "    return x\n"
+    )
+    assert _lines(src) == [3]
