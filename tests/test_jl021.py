@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
 
 from jaxlint.core.config import LintConfig
 from jaxlint.core.diagnostic import Diagnostic, Severity
@@ -269,3 +270,329 @@ def _marked_lines(path: Path, marker: str) -> list[int]:
         for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
         if line.rstrip().endswith(marker)
     ]
+
+
+# --- recall: restarts and key-axis loops (spec 261230_jl021-recall) ---------------
+
+_SPLIT_SPELLINGS = [
+    ("import jax\n", "jax.random.split"),
+    ("from jax import random\n", "random.split"),
+    ("from jax.random import split\n", "split"),
+]
+
+
+def test_restart_range_with_block_until_ready_flags() -> None:
+    src = (
+        "import jax\n"
+        "from mylib import fit_model\n"
+        "def run(base_seed, n_inits, data):\n"
+        "    results = []\n"
+        "    for s in range(base_seed + 1, base_seed + n_inits):\n"
+        "        model = fit_model(data, seed=s)\n"
+        "        jax.block_until_ready(model)\n"
+        "        results.append(model)\n"
+        "    return results\n"
+    )
+    diags = _jl021(src)
+    assert [d.line for d in diags] == [5]
+    assert "Host loop over n_inits replicates calls fit_model" in diags[0].message
+
+
+def test_loop_over_split_keys_flags() -> None:
+    src = (
+        "import jax\n"
+        "def run(k, n, draw):\n"
+        "    keys = jax.random.split(k, n)\n"
+        "    out = []\n"
+        "    for key in keys:\n"
+        "        out.append(draw(key))\n"
+        "    return out\n"
+    )
+    diags = _jl021(src)
+    assert [d.line for d in diags] == [5]
+    assert "Host loop over keys from keys calls draw" in diags[0].message
+
+
+def test_enumerate_over_split_keys_flags() -> None:
+    src = (
+        "import jax\n"
+        "def run(k, n, draw):\n"
+        "    keys = jax.random.split(k, n)\n"
+        "    out = []\n"
+        "    for r, key in enumerate(keys):\n"
+        "        out.append(draw(r, key))\n"
+        "    return out\n"
+    )
+    assert _lines(src) == [5]
+
+
+@pytest.mark.parametrize(("header", "call"), _SPLIT_SPELLINGS)
+def test_inline_split_iterable_flags(header: str, call: str) -> None:
+    src = (
+        header
+        + "def run(k, n, draw):\n"
+        + "    out = []\n"
+        + f"    for key in {call}(k, n):\n"
+        + "        out.append(draw(key))\n"
+        + "    return out\n"
+    )
+    diags = _jl021(src)
+    assert [d.line for d in diags] == [4]
+    assert "Host loop over keys from jax.random.split calls draw" in diags[0].message
+
+
+@pytest.mark.parametrize(("header", "call"), _SPLIT_SPELLINGS)
+def test_starred_split_target_flags(header: str, call: str) -> None:
+    src = (
+        header
+        + "def run(k, n, draw):\n"
+        + f"    key, *keys = {call}(k, n + 1)\n"
+        + "    out = []\n"
+        + "    for x in keys:\n"
+        + "        out.append(draw(x))\n"
+        + "    return out\n"
+    )
+    assert _lines(src) == [5]
+
+
+def test_boot_keys_indexed_by_range_flags() -> None:
+    src = (
+        "import jax\n"
+        "import numpy as np\n"
+        "def boot(keys, B, draw):\n"
+        "    out = []\n"
+        "    for b in range(B):\n"
+        "        out.append(np.asarray(draw(keys[b])))\n"
+        "    return out\n"
+    )
+    diags = _jl021(src)
+    assert [d.line for d in diags] == [5]
+    assert "Host loop over keys from keys calls np.asarray" in diags[0].message
+
+
+def test_nested_restart_loop_flags_outer_only() -> None:
+    src = (
+        "from mylib import init, step\n"
+        "def run(n_restarts, m):\n"
+        "    results = []\n"
+        "    for r in range(n_restarts):\n"
+        "        p = init()\n"
+        "        for e in range(m):\n"
+        "            p = step(p)\n"
+        "        results.append(p)\n"
+        "    return results\n"
+    )
+    assert _lines(src) == [4]
+
+
+def test_nested_split_key_loops_report_outer_only() -> None:
+    src = (
+        "import jax\n"
+        "def f(k, n, draw):\n"
+        "    keys = jax.random.split(k, n)\n"
+        "    out = []\n"
+        "    for key in keys:\n"
+        "        row = []\n"
+        "        for key2 in keys:\n"
+        "            row.append(draw(key, key2))\n"
+        "        out.append(row)\n"
+        "    return out\n"
+    )
+    assert _lines(src) == [5]
+
+
+def test_name_rule_loop_nested_in_signal_loop_is_kept() -> None:
+    src = (
+        "import jax\n"
+        "def f(boot_keys, B, draw):\n"
+        "    out = []\n"
+        "    for b in range(B):\n"
+        "        row = []\n"
+        "        for k in boot_keys:\n"
+        "            row.append(draw(k))\n"
+        "        out.append(draw(boot_keys[b]))\n"
+        "    return out\n"
+    )
+    assert _lines(src) == [4, 6]
+
+
+def test_training_loop_over_split_keys_with_carry_is_silent() -> None:
+    src = (
+        "import jax\n"
+        "def train(state, k, n, train_step):\n"
+        "    keys = jax.random.split(k, n)\n"
+        "    losses = []\n"
+        "    for key in keys:\n"
+        "        state, loss = train_step(state, key)\n"
+        "        losses.append(loss)\n"
+        "    return state, losses\n"
+    )
+    assert _lines(src) == []
+
+
+def test_chain_over_indexed_keys_with_carry_is_silent() -> None:
+    src = (
+        "import jax\n"
+        "def chain(x0, keys, mh_step):\n"
+        "    x = x0\n"
+        "    out = []\n"
+        "    for i in range(len(keys)):\n"
+        "        x = mh_step(x, keys[i])\n"
+        "        out.append(x)\n"
+        "    return out\n"
+    )
+    assert _lines(src) == []
+
+
+def test_apply_gradients_receiver_carry_is_silent() -> None:
+    src = (
+        "import jax\n"
+        "def fit(state, k, n, grads_fn):\n"
+        "    keys = jax.random.split(k, n)\n"
+        "    hist = []\n"
+        "    for key in keys:\n"
+        "        state = state.apply_gradients(grads=grads_fn(state, key))\n"
+        "        hist.append(state.step)\n"
+        "    return state, hist\n"
+    )
+    assert _lines(src) == []
+
+
+def test_epochs_over_keys_with_nested_carry_are_silent() -> None:
+    src = (
+        "import jax\n"
+        "def epochs(state, k, n, step):\n"
+        "    keys = jax.random.split(k, n)\n"
+        "    hist = []\n"
+        "    for key in keys:\n"
+        "        for _ in range(4):\n"
+        "            state = step(state, key)\n"
+        "        hist.append(state)\n"
+        "    return hist\n"
+    )
+    assert _lines(src) == []
+
+
+@pytest.mark.parametrize("method", ["__init__", "__post_init__"])
+def test_constructor_key_loops_are_silent(method: str) -> None:
+    src = (
+        "import jax\n"
+        "class Net:\n"
+        f"    def {method}(self, k, dims):\n"
+        "        keys = jax.random.split(k, len(dims))\n"
+        "        self.layers = []\n"
+        "        for index in range(len(dims)):\n"
+        "            self.layers.append(make_layer(keys[index], dims[index]))\n"
+        "        for key, d in zip(keys, dims):\n"
+        "            self.layers.append(make_layer(key, d))\n"
+    )
+    assert _lines(src) == []
+
+
+def test_enumerate_layers_indexed_by_keys_is_silent() -> None:
+    src = (
+        "import jax\n"
+        "def apply_all(keys, layers, x):\n"
+        "    out = []\n"
+        "    for i, layer in enumerate(layers):\n"
+        "        out.append(layer(x, keys[i]))\n"
+        "    return out\n"
+    )
+    assert _lines(src) == []
+
+
+def test_split_then_rebound_keys_are_silent() -> None:
+    src = (
+        "import jax\n"
+        "def f(k, n, d, draw):\n"
+        "    keys = jax.random.split(k, n)\n"
+        "    keys = sorted(d)\n"
+        "    out = []\n"
+        "    for key in keys:\n"
+        "        out.append(draw(key))\n"
+        "    return out\n"
+    )
+    assert _lines(src) == []
+
+
+def test_keys_parameter_iterated_directly_is_silent() -> None:
+    src = (
+        "import jax\n"
+        "def f(keys, draw):\n"
+        "    out = []\n"
+        "    for key in keys:\n"
+        "        out.append(draw(key))\n"
+        "    return out\n"
+    )
+    assert _lines(src) == []
+
+
+def test_keys_parameter_indexed_without_jax_import_is_silent() -> None:
+    src = (
+        "import numpy as np\n"
+        "def boot(keys, B, draw):\n"
+        "    out = []\n"
+        "    for b in range(B):\n"
+        "        out.append(np.asarray(draw(keys[b])))\n"
+        "    return out\n"
+    )
+    assert _lines(src) == []
+
+
+def test_restart_like_names_that_do_not_match_are_silent() -> None:
+    src = (
+        "def f(n_initial, fit):\n"
+        "    out = []\n"
+        "    for i in range(n_initial):\n"
+        "        out.append(fit(i))\n"
+        "    return out\n"
+        "def g(hidden_inits, fit):\n"
+        "    out = []\n"
+        "    for h in hidden_inits:\n"
+        "        out.append(fit(h))\n"
+        "    return out\n"
+    )
+    assert _lines(src) == []
+
+
+def test_split_keys_loop_in_jit_kernel_is_silent() -> None:
+    src = (
+        "import jax\n"
+        "@jax.jit\n"
+        "def f(k, n, x, fit):\n"
+        "    keys = jax.random.split(k, n)\n"
+        "    acc = []\n"
+        "    for key in keys:\n"
+        "        acc.append(fit(x, key))\n"
+        "    return acc\n"
+    )
+    assert _lines(src) == []
+
+
+def test_indexed_counts_update_is_silent() -> None:
+    src = (
+        "def count(states, n_frames, counts):\n"
+        "    for f in range(n_frames):\n"
+        "        counts = counts.at[states[0, f], states[1, f]].add(1)\n"
+        "    return counts\n"
+    )
+    assert _lines(src) == []
+
+
+def test_key_axis_fixture_flags_marked_loops(fixtures_dir: Path) -> None:
+    p = fixtures_dir / "jl021_key_axis_loops.py"
+    diags = run_checks(
+        [p], cfg=LintConfig(select=frozenset(["JL"])), perf=True, doc=False, mathjx=False
+    )
+    got = sorted(d.line for d in diags if d.rule_id == "JL021")
+    expected = _marked_lines(p, "# flag")
+    assert got == expected
+    assert len(expected) == 5
+
+
+def test_key_axis_no_flag_fixture_is_clean(fixtures_dir: Path) -> None:
+    p = fixtures_dir / "jl021_key_axis_no_flag.py"
+    diags = run_checks(
+        [p], cfg=LintConfig(select=frozenset(["JL"])), perf=True, doc=False, mathjx=False
+    )
+    assert [d for d in diags if d.rule_id == "JL021"] == []
