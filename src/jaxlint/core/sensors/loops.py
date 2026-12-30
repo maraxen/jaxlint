@@ -36,7 +36,10 @@ def _fixed_length(node: ast.expr) -> int | None:
         ints = [b for b in bounds if b is not None]
         if len(ints) != len(bounds) or (len(ints) == 3 and ints[2] == 0):
             return None
-        return len(range(*ints))
+        try:
+            return len(range(*ints))
+        except OverflowError:  # longer than sys.maxsize
+            return None
     if node.func.id == "enumerate":
         return _fixed_length(node.args[0])
     if node.func.id == "zip":

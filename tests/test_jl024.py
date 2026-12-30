@@ -656,7 +656,6 @@ def test_draw_guarded_by_loop_variable_is_silent(body: str) -> None:
         ),
         # the guard is not on the loop variable, or is not an equality with a constant
         ("    for name in names:\n        if n == 1:\n            x = jax.random.normal(key)\n", 5),
-        ("    for i in range(n):\n        if i == n:\n            x = jax.random.normal(key)\n", 5),
         ("    for i in range(n):\n        if i != 0:\n            x = jax.random.normal(key)\n", 5),
         (
             "    for i in range(n):\n        if i == 0 or n:\n            x = jax.random.normal(key)\n",
@@ -678,3 +677,109 @@ def _messages(src: str) -> list[tuple[int, str]]:
     from jaxlint.core.sensors.key_reuse import key_reuse_diagnostics
 
     return [(d.line, d.message) for d in key_reuse_diagnostics(ast.parse(src), Path("m.py"))]
+
+
+# --- review of 2026-12-30: one case per finding ----------------------------------------------------
+
+_DRAW = "x = jax.random.normal(key)"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "body",
+    [
+        "for i in range(n):\n    x = jax.random.normal(key) if i == 0 else 0.0",
+        "for i in range(n):\n    x = 0.0 if i != 0 else jax.random.normal(key)",
+        "for i in range(n):\n    x = i == 0 and jax.random.normal(key)",
+        "for i in range(n):\n    x = i != 0 or jax.random.normal(key)",
+        "x = [jax.random.normal(key) for i in range(n) if i == 0]",
+        "x = [jax.random.normal(key) if i == 0 else 0 for i in range(n)]",
+        f"for i in range(n):\n    if i != 0:\n        continue\n    {_DRAW}",
+        f"for i in range(n):\n    if i == 0:\n        pass\n    else:\n        continue\n    {_DRAW}",
+        f"for i in range(n):\n    if i != 0:\n        pass\n    else:\n        {_DRAW}",
+        f"for i in range(n):\n    if not (i != 0):\n        {_DRAW}",
+        f"for i in range(-n, 0):\n    if i == -1:\n        {_DRAW}",
+        f"for i in range(n):\n    if i == n - 1:\n        {_DRAW}",
+        f"for i in range(n):\n    if i == len(xs) - 1:\n        {_DRAW}",
+        f"for m in xs:\n    if m is names.A:\n        {_DRAW}",
+        f"for i in range(n):\n    match i:\n        case _ if i == 0:\n            {_DRAW}",
+        # two exclusive draws under one guard
+        "for i in range(n):\n    if i == 0:\n        if n:\n            x = jax.random.normal(key)\n"
+        "        else:\n            x = jax.random.uniform(key)",
+        "for i in range(n):\n    if i == 0:\n        if n:\n            return jax.random.normal(key)\n"
+        "        x = jax.random.uniform(key)",
+        # `finally` runs before the jump leaves the try statement
+        "for i in range(n):\n    try:\n        x = jax.random.normal(key)\n        continue\n"
+        "    finally:\n        key = jax.random.fold_in(key, i)",
+        "for i in range(n):\n    try:\n        x = jax.random.normal(key)\n        break\n"
+        "    finally:\n        key = jax.random.fold_in(key, i)\ny = jax.random.normal(key)",
+        # the return and the later draw are exclusive
+        "try:\n    if n:\n        return jax.random.normal(key)\nfinally:\n    pass\n" + _DRAW,
+        # a handler starts from the state before the try body
+        "try:\n    x = jax.random.normal(key)\nexcept ValueError:\n    x = jax.random.uniform(key)",
+        # a catch-all match leaves no path that skips every case
+        "x = jax.random.normal(key)\nmatch n:\n    case 0:\n        key = names.a\n    case _:\n"
+        "        key = names.b\ny = jax.random.normal(key)",
+        # a def rebinds its name
+        "x = jax.random.normal(key)\ndef key():\n    pass\ny = jax.random.normal(key)",
+    ],
+)
+def test_reviewed_silent_cases(body: str) -> None:
+    assert _messages(_in_function(body)) == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("body", "line"),
+    [
+        # the guard is outside the loop that repeats the draw
+        (f"if n == 0:\n    for n in xs:\n        {_DRAW}", 5),
+        (f"match n:\n    case 0:\n        for n in xs:\n            {_DRAW}", 6),
+        (f"for i in xs:\n    if i == 0:\n        for j in xs:\n            {_DRAW}", 6),
+        # the guard's name or its other side changes inside the loop
+        (f"for i in xs:\n    i = 0\n    if i == 0:\n        {_DRAW}", 6),
+        (f"for i in xs:\n    n = i\n    if i == n:\n        {_DRAW}", 6),
+        (f"for i in xs:\n    if i == names():\n        {_DRAW}", 5),
+        # many items can equal True
+        (f"for flag in xs:\n    if flag == True:\n        {_DRAW}", 5),
+        # two draws in one pass, and two guards with different values
+        (f"for i in xs:\n    if i == 0:\n        x = jax.random.uniform(key)\n        {_DRAW}", 6),
+        (
+            f"for i in xs:\n    if i == 0:\n        x = jax.random.uniform(key)\n    elif i == 1:\n        {_DRAW}",
+            7,
+        ),
+        # an early exit that does not pin the target
+        (f"for i in xs:\n    if i == 0:\n        continue\n    {_DRAW}", 6),
+        # `finally` after a return or a jump
+        ("try:\n    return jax.random.normal(key)\nfinally:\n    " + _DRAW, 6),
+        (
+            "for i in xs:\n    try:\n        x = jax.random.normal(key)\n        break\n"
+            "    finally:\n        y = jax.random.uniform(key)",
+            8,
+        ),
+        ("try:\n    raise ValueError\nfinally:\n    x = jax.random.normal(key)\n    " + _DRAW, 7),
+        ("try:\n    x = jax.random.normal(key)\nfinally:\n    " + _DRAW, 6),
+        # both arms of a conditional expression reach what follows
+        ("x = jax.random.normal(key) if n else 0\n" + _DRAW, 4),
+        ("x = 0 if n else jax.random.normal(key)\n" + _DRAW, 4),
+        # a comprehension target hides the outer name only inside the comprehension
+        ("x = jax.random.normal(key)\ny = [key for key in xs]\n" + _DRAW, 5),
+        # the while test runs again before the loop ends
+        ("while jax.random.normal(key) > n:\n    key = names.a\n" + _DRAW, 5),
+        # loop else, continue, and a match with no catch-all
+        ("for i in xs:\n    pass\nelse:\n    x = jax.random.normal(key)\n" + _DRAW, 7),
+        (f"for i in xs:\n    if n:\n        {_DRAW}\n        continue\n    key = names.a", 5),
+        (
+            "x = jax.random.normal(key)\nmatch n:\n    case 0:\n        key = names.a\n" + _DRAW,
+            7,
+        ),
+        ("g = lambda key: jax.random.normal(key) + jax.random.normal(key)", 3),
+    ],
+)
+def test_reviewed_flagged_cases(body: str, line: int) -> None:
+    assert [ln for ln, _ in _messages(_in_function(body))] == [line]
+
+
+def _in_function(body: str) -> str:
+    indented = "".join(f"    {ln}\n" for ln in body.split("\n"))
+    return f"import jax\ndef f(key, n, names, xs):\n{indented}"

@@ -104,6 +104,8 @@ def test_base_crash_excludes_project_and_is_reported() -> None:
     assert "### Crashed runs" in text
     assert "base / aminx: traceback on stderr" in text
     assert "Not compared because of a crash: aminx." in text
+    assert "No differences." not in text
+    assert "Nothing was compared" in text
 
 
 def test_head_crash_is_reported_with_detail() -> None:
@@ -591,6 +593,19 @@ def test_checkout_not_at_pin_is_a_setup_error(
     )
     assert code == 2
     assert "run `fetch` first" in caplog.text
+
+
+@needs_git
+def test_scan_dir_without_python_files_is_a_setup_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    corpus, dest = _fake_corpus(tmp_path)
+    text = corpus.read_text(encoding="utf-8")
+    corpus.write_text(text.replace('path = "src"', 'path = "gone"'), encoding="utf-8")
+    good = str(write_tree(tmp_path / "good" / "src", {}))
+    args = ["diff", "--base", good, "--head", good, "--corpus", str(corpus), "--dest", str(dest)]
+    assert cd.main(args) == 2
+    assert "no Python files" in caplog.text
 
 
 @needs_git

@@ -8,7 +8,11 @@ from jaxlint.core.diagnostic import Severity
 RULES: list[tuple[str, Severity, str]] = [
     ("JL001", Severity.ERROR, "Scatter+gather anti-pattern: `.at[].set()` result immediately subscripted."),
     ("JL002", Severity.WARNING, "Short function has `@jax.jit` — may block fusion if used as helper."),
-    ("JL003", Severity.ERROR, "Python `for`/`while` inside a `@jax.jit` or `@jax.grad` function."),
+    (
+        "JL003",
+        Severity.ERROR,
+        "Python `for`/`while` inside a `@jax.jit` or `@jax.grad` function, except a `for` over at most 16 items fixed in the source.",
+    ),
     ("JL004", Severity.ERROR, "Side effect (`print`/`open`) inside a JAX kernel."),
     (
         "JL005",

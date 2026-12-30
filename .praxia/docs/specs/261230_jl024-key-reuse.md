@@ -51,9 +51,12 @@ A statement turns a state into a next state, or into *unreachable* when control 
 - **R1, second use.** A consuming call that finds its key consumed by a *different* call is reported.
 - **R2, every pass.** A consuming call that finds its key consumed by *itself* is reported. This only happens on the second
   walk of a loop.
-- **Once per loop.** R2 is not reported when the call sits under `if target == constant` (also inside `and`, or a `match`
-  case on the target) and `target` is a target of the loop that repeats it. `for i in ...: if i == 0:` draws once. Two such
-  branches that use one key are still reported by R1.
+- **Once per loop.** R2 is not reported when the call is reached only while `target == value`, where `target` is a target of
+  the loop that repeats the call, the test is inside that loop, and the loop changes neither side. The test may be an `if`
+  or its `else`, a conditional expression, `and`/`or`, a comprehension `if`, a `match` case or its guard, or an
+  `if target != value: continue`. `value` is built from literals, names, attributes, `len` and arithmetic; `True`, `False`
+  and `None` do not count. Two such branches that use one key are still reported by R1.
+- **`finally`.** It runs on the states of a `break`, `continue` or `return` inside the statement, before they leave it.
 - One report per call; the first reason found wins.
 
 **Bindings** clear a name: assignment, annotated assignment with a value, augmented assignment, `for` target, `with ... as`,
@@ -122,6 +125,8 @@ unconsumed, and afterwards the outer names have their earlier state. Other names
 
 Keys consumed by helper functions, keys captured by a nested function or lambda, and keys held in attributes or indexed
 arrays are not tracked. A key consumed only under two conditions that never hold together is reported.
+Once per loop assumes distinct items: `for k in ["a", "a"]: if k == "a": draw(key)` is missed. A `while` loop with a counter
+test (`if i == 0:`) and a one-pass loop (`range(1)`) are reported.
 
 ## Revision log
 
@@ -132,3 +137,5 @@ arrays are not tracked. A key consumed only under two conditions that never hold
 - 2026-12-30: measured on the pinned corpus: 4 findings, of which 1 was wrong in practice (25%, over the 20% limit):
   aminx `src/aminx/host/runner.py` line 2962, a `split` that runs only when the loop's feature name equals one constant. Added
   the once-per-loop rule and measured again; see the PR for the result.
+- 2026-12-30: code review of the branch. The once-per-loop rule was rewritten (guards outside the loop and changed names were
+  accepted, several once-only forms were not) and `finally` now sees jump states.

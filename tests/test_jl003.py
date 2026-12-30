@@ -27,6 +27,8 @@ def _lines(header: str) -> list[int]:
         "for i, a in enumerate((x, n)):",
         "for i, a in enumerate((x, n), start=1):",
         "for i, a in zip(range(3), xs):",
+        "for i, a in zip(range(3), range(100)):",
+        "for i in range(-2, 2):",
     ],
 )
 def test_short_fixed_loop_is_silent(header: str) -> None:
@@ -38,6 +40,9 @@ def test_short_fixed_loop_is_silent(header: str) -> None:
     "header",
     [
         "for i in range(17):",
+        "for i in range(-20, 2):",
+        "for i in range(10**20):",
+        "for i in range(100000000000000000000):",
         "for i in range(n):",
         "for i in range(0, 4, n):",
         "for i in range(0, 4, 0):",

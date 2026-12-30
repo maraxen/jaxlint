@@ -332,6 +332,9 @@ def verify_checkouts(projects: Sequence[Project], dest: Path) -> None:
                 f"{project.name} in {dest} is at {got or 'no commit'}, expected {project.sha}; "
                 "run `fetch` first"
             )
+        scan_dir = project.scan_dir(dest)
+        if next(scan_dir.rglob("*.py"), None) is None:
+            raise CorpusError(f"{project.name}: no Python files under {scan_dir}; check its 'path'")
 
 
 # --------------------------------------------------------------------------- jaxlint runs
@@ -672,7 +675,9 @@ def render_markdown(report: Report) -> str:
 
     changed_rules = [s for s in report.summaries if s.added or s.removed or s.changed]
     if not changed_rules:
-        lines.append("No differences.")
+        lines.append(
+            "No differences." if report.compared else "Nothing was compared: every project crashed."
+        )
         lines.append("")
     for s in changed_rules:
         rows = _detail_rows(s, report.projects)
