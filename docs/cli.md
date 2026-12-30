@@ -16,7 +16,7 @@ Run performance (AST) sensors and, unless disabled, docstring sections + MathJax
 | Option | Description |
 |--------|-------------|
 | `PATHS...` | Files or directories (`*.py` discovered under directories). |
-| `--no-doc` | Skip docstring sections and MathJax. |
+| `--doc` / `--no-doc` | Run or skip the docstring and MathJax rules (`JD`, `JM`). Without either flag they run only when `select` names them. |
 | `--no-perf` | Skip AST performance sensors. |
 | `--format`, `-f` | `text` (default), `compact` (one line per diagnostic: `path:line:col: severity: message (rule_id)`), `json`, `github`, **`sarif`** ([SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html), alias `sarif-2.1.0` — best-effort; not validated for GitHub Advanced Security), or **`rich`** (table layout via [Rich](https://rich.readthedocs.io/); uses plain box drawing when stdout is not a TTY). |
 | `--config` | Config file (`jaxlint.toml` / `pyproject.toml`) or directory to search from. |

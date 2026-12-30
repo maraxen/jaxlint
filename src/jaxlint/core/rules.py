@@ -17,7 +17,7 @@ RULES: list[tuple[str, Severity, str]] = [
     (
         "JL005",
         Severity.WARNING,
-        "`.shape` / `jnp.shape` inside a JAX kernel — can break shape polymorphism (use --strict-shapes for error).",
+        "`.shape` / `jnp.shape` inside a JAX kernel — can break shape polymorphism (off by default; strict-shapes = true or select JL005).",
     ),
     ("JL010", Severity.WARNING, "`jnp.float64` — prefer f32/bf16 unless double precision is required."),
     ("JL011", Severity.WARNING, "`ShardingSpec` — prefer NamedSharding + Mesh."),

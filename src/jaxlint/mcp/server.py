@@ -115,6 +115,7 @@ def _structured_response(
     paths_resolved: int,
     jobs: int | None,
     cache_dir: str | None,
+    config_warnings: tuple[str, ...] = (),
 ) -> str:
     payload = {
         "schema_version": MCP_SCHEMA_VERSION,
@@ -126,6 +127,7 @@ def _structured_response(
             "paths_resolved": paths_resolved,
             "jobs": jobs,
             "cache_dir": cache_dir,
+            "config_warnings": list(config_warnings),
         },
     }
     return json.dumps(payload, indent=2)
@@ -208,6 +210,7 @@ def jaxlint_check_impl(
             paths_resolved=0,
             jobs=requested_jobs,
             cache_dir=requested_cache_dir,
+            config_warnings=cfg.warnings,
         )
 
     assert paths is not None
@@ -229,6 +232,7 @@ def jaxlint_check_impl(
             paths_resolved=len(paths),
             jobs=requested_jobs,
             cache_dir=requested_cache_dir,
+            config_warnings=cfg.warnings,
         )
 
     if not structured:
@@ -241,6 +245,7 @@ def jaxlint_check_impl(
         paths_resolved=len(paths),
         jobs=requested_jobs,
         cache_dir=requested_cache_dir,
+        config_warnings=cfg.warnings,
     )
 
 

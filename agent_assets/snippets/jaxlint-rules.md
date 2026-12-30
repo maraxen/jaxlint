@@ -8,7 +8,7 @@ Use jaxlint to catch common JAX anti-patterns early. Key rules to remember:
 
 **JL004** (I/O inside kernel): No `print()`, `open()`, or file operations inside JAX kernels. Move all I/O outside the JIT boundary. Use `jax.debug.print()` for runtime inspection inside JIT.
 
-**JL005** (Shape inside kernel): Accessing `.shape` or `jnp.shape()` inside a kernel breaks shape polymorphism. Pass shapes as arguments instead. If shape-dependent logic is needed, use `jax.lax.cond()` with static bounds.
+**JL005** (Shape inside kernel, off by default; matters for symbolic shapes): Accessing `.shape` or `jnp.shape()` inside a kernel breaks shape polymorphism. Pass shapes as arguments instead. If shape-dependent logic is needed, use `jax.lax.cond()` with static bounds.
 
 **JL001** (Scatter-gather anti-pattern): Don't scatter into an existing array with `.at[].set()` and read the result back in the next statement. Gather first, then use `jnp.where`. Building a new lookup array (for example an inverse permutation) and indexing it is fine.
 

@@ -66,11 +66,10 @@ select = ["JL", "JD", "JM"]
 ignore = []
 docstring-style = "numpy"
 required-sections = ["Parameters", "Returns"]
-strict-shapes = false
 rubric-threshold = 0.75
 
 [jaxlint.per-file-ignores]
-"tests/**" = ["JL005"]
+"tests/**" = ["JL024"]
 ```
 
 **`pyproject.toml`** (same keys under **`[tool.jaxlint]`**):
@@ -81,12 +80,13 @@ select = ["JL", "JD", "JM"]
 ignore = []
 docstring-style = "numpy"
 required-sections = ["Parameters", "Returns"]
-strict-shapes = false
 rubric-threshold = 0.75
 
 [tool.jaxlint.per-file-ignores]
-"tests/**" = ["JL005"]
+"tests/**" = ["JL024"]
 ```
+
+`JD` and `JM` in `select` turn on the docstring and MathJax rules; without them `jaxlint check` runs the JAX rules only.
 
 See [docs/rules.md](docs/rules.md) for rule catalogue.
 

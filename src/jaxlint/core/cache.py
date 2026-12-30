@@ -60,6 +60,8 @@ def _canonical_config_dict(cfg: LintConfig) -> dict[str, Any]:
         "docstring_style": cfg.docstring_style,
         "ignore": sorted(cfg.ignore),
         "per_file_ignores": sorted_pf,
+        # Globs are relative to this directory, so it changes which rules apply.
+        "config_dir": str(cfg.config_dir) if sorted_pf and cfg.config_dir else None,
         "required_sections": list(cfg.required_sections),
         "rubric_threshold": cfg.rubric_threshold,
         "section_order": list(cfg.section_order),

@@ -2,9 +2,21 @@
 
 Notable changes to jaxlint are listed here. Versions match the `version` field in [`pyproject.toml`](https://github.com/maraxen/jaxlint/blob/main/pyproject.toml) at release time.
 
+## 0.5.0
+
+**`jaxlint check` now runs fewer rules by default.** To get the 0.4.5 rule set back, set `select = ["JL", "JL005", "JD", "JM"]`. If your CI relies on docstring findings, do this before you upgrade: without it they stop being reported and nothing fails.
+
+- **Docstring and MathJax rules (`JD`, `JM`) are opt-in in `check`,** the editor, the MCP tool and the edit hook. They run with `--doc` or when `select` names them. `--no-doc` still works, and `jaxlint doc` is unchanged. On three real JAX projects they were 97% of all findings.
+- **JL005 (`.shape` in a kernel) is opt-in.** `strict-shapes = true` turns it on as an error, `JL005` in `select` as a warning. The prefix `JL` does not turn it on.
+- **JL010** no longer flags a dtype comparison (`dtype == jnp.float64`) or an arm of a conditional that picks a precision (`jnp.float64 if x64 else jnp.float32`).
+- **Fixed: `per-file-ignores` globs such as `"src/**"` and `"tests/**"` never matched** in `check`, because they were compared with absolute paths. They are now relative to the config file's directory. Findings you meant to ignore will disappear.
+- **Fixed: an unknown config key was ignored without a message.** `check`, `doc` and `score` now warn on stderr, for example for `per_file_ignores` (the key is `per-file-ignores`). The exit code does not change. The `using-jaxlint` skill showed the wrong spelling.
+- **MCP:** `jaxlint_check` with `structured=true` lists those warnings in `meta.config_warnings`.
+- **CI:** the findings diff runs with default settings, so it shows changes to the defaults.
+
 ## 0.4.5
 
-- **JL024 (new, warning):** flags one `jax.random` key drawn from twice in a scope without a `split` or `fold_in` in between (the second draw, or a `split`, of a key already consumed), and a draw from one key on every pass of a loop. The draws are correlated, so the rule is a WARNING and not an error. The CLI still exits 0 on warnings, but a CI step that fails on any diagnostic, or on warnings, will now fail on existing code that reuses a key. To ignore it, add the rule to `ignore` in `[jaxlint]`, or per file under `[jaxlint.per-file-ignores]`, for example `"tests/**" = ["JL024"]`. A deliberate reuse (common random numbers) can be silenced inline with `# jaxlint: ignore[JL024]`.
+- **JL024 (new, warning):** flags one `jax.random` key drawn from twice in a scope without a `split` or `fold_in` in between (the second draw, or a `split`, of a key already consumed), and a draw from one key on every pass of a loop. The draws are correlated, so the rule is a WARNING and not an error. The CLI still exits 0 on warnings, but a CI step that fails on any diagnostic, or on warnings, will now fail on existing code that reuses a key. To ignore it, add the rule to `ignore` in `[jaxlint]`, or per file under `[jaxlint.per-file-ignores]`, for example `"*tests/**" = ["JL024"]` (before 0.5.0 the leading `*` is needed). A deliberate reuse (common random numbers) can be silenced inline with `# jaxlint: ignore[JL024]`.
 - **JL003:** A `for` loop over at most 16 items fixed in the source (`range(3)`, a literal tuple or list, `enumerate` or `zip` of those) is no longer an error.
 - **CI:** New `corpus-diff` job on pull requests shows which jaxlint findings the PR adds or removes on three pinned real JAX projects (`scripts/corpus_diff.py`); the report goes to the job summary, and the job fails only if a run crashes. See [Contributing](contributing.md#findings-diff-on-pinned-real-code).
 - **JL001:** Fires only when an existing array is scattered into with `.at[].set()` and the result is read back in the same expression or the next statement. Building a lookup array (for example an inverse permutation with `jnp.empty(n).at[order].set(...)`) and indexing it is no longer an error, and the message names the array instead of `'None'` ([#26](https://github.com/maraxen/jaxlint/issues/26)).

@@ -29,18 +29,19 @@ Parsed keys live in `LintConfig` (`jaxlint.core.config`). TOML keys use **kebab-
 
 | TOML key | Type | Default | Meaning |
 |----------|------|---------|---------|
-| `select` | list of strings | *(empty)* | If non-empty, only rules whose id matches **any** pattern (see below) run. |
+| `select` | list of strings | *(empty)* | If non-empty, only rules whose id matches **any** pattern (see below) run. Empty means every `JL` rule except JL005. Naming `JD` or `JM` (for example `["JL", "JD", "JM"]`) turns the docstring and MathJax rules on in `check`, the editor, the MCP tool and the edit hook. |
 | `ignore` | list of strings | *(empty)* | Rules matching any pattern are skipped after per-file rules. |
 | `docstring-style` | string | `"numpy"` | Passed to the docstring style validator (Griffe-backed). |
 | `required-sections` | list of strings | `["Parameters", "Returns"]` | Section titles required in public APIs (see JD002). |
 | `section-order` | list of strings | `Parameters`, `Returns`, `Raises`, `Examples`, `Pseudocode`, `Hardware Notes` | Canonical order for JD003 warnings. |
-| `strict-shapes` | bool | `false` | If `true`, JL005 is promoted to **error** severity. |
+| `strict-shapes` | bool | `false` | JL005 (`.shape` inside a kernel) is off by default. `true` turns it on as an **error**; `JL005` in `select` turns it on as a warning (the prefix `JL` does not). |
 | `host-loop-jnp-ops` | bool | `false` | If `true`, JL020 also treats `jnp.*` calls inside a host loop as per-element dispatch (noisy; off by default). By default JL020 only considers module-local jit-decorated names. Included in the cache key. |
 | `host-sync-everywhere` | bool | `false` | JL023 (per-iteration host sync) fires only on paths with a `src` component by default. If `true`, it also fires on every linted file. |
 | `rubric-threshold` | float | `0.75` | Default threshold for `jaxlint score`. |
 | `cache-dir` | string (path) | *(unset)* | Optional directory for caching **`jaxlint check`** diagnostics. Relative paths are resolved against the directory containing the loaded config file (`jaxlint.toml` or `pyproject.toml`). **`jaxlint check --cache-dir`** overrides this when the CLI flag is present. |
 | `severity-overrides` | table | `{}` | Map rule-id **patterns** → `error`, `warning`, or `info`. Applied **after** sensors (including **`strict-shapes`** for JL005) and **after** `select` / `ignore` / `per-file-ignores`. Pattern matching uses the same rules as `select` / `ignore` (`pattern_matches`). Keys must match at least one known rule id (unknown keys are rejected at parse time). Invalid severity strings are rejected at parse time. |
 | `sarif-rule-docs-base` | string (URL) | *(unset)* | When set, **`--format sarif`** includes a **`helpUri`** on each **`tool.driver.rules`** entry: the base URL (trailing `/` optional) plus **`/`** and the **`rule_id`**. Must be **`https://`**; empty strings and non-HTTPS URLs are rejected at parse time. |
+| `hook-block-on-error` | bool | `false` | `jaxlint-hook` only: block the edit on a new error-severity finding. |
 | `per-file-ignores` | table | `{}` | Map of **glob patterns** → rule patterns to disable for matching paths. |
 
 ### `select`, `ignore`, and `per-file-ignores` patterns
@@ -50,7 +51,11 @@ Matching is implemented by `pattern_matches` in `jaxlint.core.config`:
 - Exact: `JL001` matches only `JL001`.
 - Prefix: a pattern ending with `*` matches rule ids that **start with** the prefix before `*`. Example: `JL` matches every id starting with `JL`; `JL*` does the same.
 
-`per-file-ignores` keys are matched with `fnmatch` against the **string form** of the file path passed to `rule_enabled` (typically relative paths like `tests/fixtures/foo.py`). Values can be a **single string** or a **list of strings**; each entry uses the same pattern rules as `ignore`.
+`per-file-ignores` keys are globs relative to the directory of the config file: `"src/**"`, `"tests/**"`, `"scripts/run.py"`. `*` also matches `/`, and `**/` also matches no directory, so `"src/**/*.py"` covers `src/a.py`. A glob is also tried against the path as jaxlint prints it (absolute for `check`), so `"*tests/*"` works for files outside that directory. Values can be a **single string** or a **list of strings**; each entry uses the same pattern rules as `ignore`.
+
+### Unknown keys
+
+A key that is not in the table above has no effect. `jaxlint check`, `doc` and `score` print a warning on stderr that names it and the closest valid key; the exit code does not change. Keys use hyphens: `per_file_ignores` is not `per-file-ignores`.
 
 ## Examples
 
@@ -87,15 +92,15 @@ JL005 = "warning"
 
 The same layout under **`[tool.jaxlint]`** / **`[tool.jaxlint.severity-overrides]`** remains valid in **`jaxlint.toml`** for backward compatibility.
 
-**Ignore JL005 everywhere except tune per directory:**
+**Ignore a rule everywhere, and tune per directory:**
 
 ```toml
 [jaxlint]
-ignore = ["JL005"]
+ignore = ["JL002"]
 
 [jaxlint.per-file-ignores]
 "experimental/**" = ["JL012"]
-"kernels/**/*.py" = ["JL005", "JL010"]
+"kernels/**/*.py" = ["JL010"]
 ```
 
 **Custom section order for JD003:**
