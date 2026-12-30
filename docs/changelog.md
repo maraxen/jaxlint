@@ -27,6 +27,7 @@ Notable changes to jaxlint are listed here. Versions match the `version` field i
 
 ## Unreleased
 
+- **CI:** New `corpus-diff` job on pull requests shows which jaxlint findings the PR adds or removes on three pinned real JAX projects (`scripts/corpus_diff.py`); the report goes to the job summary, and the job fails only if a run crashes. See [Contributing](contributing.md#findings-diff-on-pinned-real-code).
 - **JL001:** Fires only when an existing array is scattered into with `.at[].set()` and the result is read back in the same expression or the next statement. Building a lookup array (for example an inverse permutation with `jnp.empty(n).at[order].set(...)`) and indexing it is no longer an error, and the message names the array instead of `'None'` ([#26](https://github.com/maraxen/jaxlint/issues/26)).
 - **JL021:** Also flags restart loops (`n_inits`, `n_restarts`) and loops over PRNG keys, by iterating `jax.random.split` keys or indexing `keys[i]`. Loops that carry state between iterations, and layers built in `__init__`, are skipped ([#1](https://github.com/maraxen/jaxlint/issues/1)).
 - **Skills:** `using-jax` says to check for an un-jitted `eqx.Module` call when a long loop runs out of GPU memory only after many iterations. The JL001 and JL002 descriptions in the skills now match the rules.

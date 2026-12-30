@@ -125,3 +125,48 @@ jobs:
       - name: Sphinx linkcheck
         run: uv run sphinx-build -b linkcheck docs docs/_build/linkcheck
 
+  # Findings diff on pinned real JAX code (scripts/corpus_diff.py). Pull requests only. Read-only
+  # token; the report goes to the job summary and no PR comment is posted. Reports, and fails only
+  # if a jaxlint run crashes on the head tree.
+  corpus-diff:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_ROOT: ${{ runner.temp }}/base
+      CORPUS_DEST: ${{ runner.temp }}/corpus
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Sync
+        run: uv sync
+
+      # The base tree is the merge base's src, so changes already on main do not show up as diff.
+      - name: Extract base src at the merge base
+        run: |
+          set -euo pipefail
+          merge_base="$(git merge-base "$PR_BASE_SHA" "$PR_HEAD_SHA")"
+          mkdir -p "$BASE_ROOT"
+          git archive "$merge_base" src | tar -x -C "$BASE_ROOT"
+
+      - name: Fetch pinned corpus
+        run: uv run python scripts/corpus_diff.py fetch --corpus scripts/corpus.toml --dest "$CORPUS_DEST"
+
+      - name: Findings diff (base vs head)
+        run: >-
+          uv run python scripts/corpus_diff.py diff
+          --base "$BASE_ROOT/src" --head src
+          --corpus scripts/corpus.toml --dest "$CORPUS_DEST"
+          --summary "$GITHUB_STEP_SUMMARY"
+

@@ -1,0 +1,29 @@
+# Human verdicts on findings in the pinned corpus (see scripts/corpus.toml).
+#
+# `corpus_diff.py diff` reports, per rule, how many labelled findings HEAD still reports and how
+# many of those are `right`. Labels are matched by project, rule, path and line, and are only as
+# good as the reading behind them. Add a label only after reading the code at the pinned sha.
+
+[[label]]
+rule = "JL003"
+project = "aminx"
+path = "src/aminx/model/laser/joint_decode.py"
+line = 281
+verdict = "wrong"
+note = "short fixed loop, valid unrolling"
+
+[[label]]
+rule = "JL003"
+project = "aminx"
+path = "src/aminx/model/laser/joint_decode.py"
+line = 365
+verdict = "wrong"
+note = "short fixed loop, valid unrolling"
+
+[[label]]
+rule = "JL003"
+project = "aminx"
+path = "src/aminx/model/laser/tied.py"
+line = 417
+verdict = "wrong"
+note = "short fixed loop, valid unrolling"
