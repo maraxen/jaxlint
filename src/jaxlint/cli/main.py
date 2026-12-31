@@ -7,11 +7,22 @@ import json
 import sys
 from dataclasses import replace
 from pathlib import Path
+from typing import NoReturn
 
 import typer
 
 from jaxlint import __version__
-from jaxlint.core.config import LintConfig, load_config, starter_toml_snippet
+from jaxlint.core.baseline import apply_baseline, write_baseline
+from jaxlint.core.config import (
+    FAIL_ON_CHOICES,
+    LintConfig,
+    doc_rules_selected,
+    fail_on_expected,
+    load_config,
+    rule_enabled,
+    starter_toml_snippet,
+)
+from jaxlint.core.diagnostic import Diagnostic
 from jaxlint.core.rules import describe_rules
 from jaxlint.core.runner import format_diagnostics, resolve_paths, run_checks
 from jaxlint.core.doc.rubric_impl import RubricScorer
@@ -50,6 +61,60 @@ def _load_config_or_exit(config: Path | None) -> LintConfig:
     for message in cfg.warnings:
         typer.echo(f"warning: {message}", err=True)
     return cfg
+
+
+_FAIL_ON = typer.Option(
+    None,
+    "--fail-on",
+    help="Lowest severity that exits with code 1: error (default), warning, info, or never",
+)
+_BASELINE = typer.Option(
+    None, "--baseline", help="File of accepted findings; report only the others"
+)
+_WRITE_BASELINE = typer.Option(
+    None, "--write-baseline", help="Record the current findings in this file and exit"
+)
+
+
+def _finish(
+    diags: list[Diagnostic],
+    paths: list[Path],
+    cfg: LintConfig,
+    *,
+    format_: str,
+    fail_on: str | None,
+    baseline: Path | None,
+    write_to: Path | None,
+    perf: bool,
+    doc: bool,
+) -> NoReturn:
+    """Print or record the findings and exit; a ``ValueError`` means exit code 2."""
+    threshold = cfg.fail_on if fail_on is None else fail_on
+    if threshold not in FAIL_ON_CHOICES:
+        raise ValueError(f"--fail-on must be {fail_on_expected()}, got {threshold!r}")
+    if write_to is not None:
+        if baseline is not None:
+            raise ValueError("use either --baseline or --write-baseline, not both")
+        count = write_baseline(write_to, diags)
+        typer.echo(f"recorded {count} finding(s) in {write_to}", err=True)
+        raise typer.Exit(0)
+
+    accepted_file = cfg.baseline if baseline is None else baseline
+    if accepted_file is not None:
+
+        def ran(rule_id: str, path: Path) -> bool:
+            return (perf if rule_id.startswith("JL") else doc) and rule_enabled(rule_id, cfg, path)
+
+        result = apply_baseline(accepted_file, diags, checked=resolve_paths(paths), ran=ran)
+        diags = result.new
+        note = f"baseline: {result.accepted} accepted finding(s) not shown"
+        if result.stale:
+            note += f"; {result.stale} recorded finding(s) no longer occur"
+        typer.echo(note, err=True)
+
+    typer.echo(format_diagnostics(diags, format_, cfg=cfg))
+    failing = () if threshold == "never" else FAIL_ON_CHOICES[: FAIL_ON_CHOICES.index(threshold) + 1]
+    raise typer.Exit(1 if any(d.severity.value in failing for d in diags) else 0)
 
 
 @app.command("check")
@@ -93,6 +158,9 @@ def check_cmd(
             "cache-dir)"
         ),
     ),
+    fail_on: str | None = _FAIL_ON,
+    baseline: Path | None = _BASELINE,
+    write_to: Path | None = _WRITE_BASELINE,
 ) -> None:
     if not paths:
         paths = [Path(".")]
@@ -116,11 +184,20 @@ def check_cmd(
             jobs=jobs,
             cache_dir=effective_cache,
         )
-        typer.echo(format_diagnostics(diags, format_, cfg=cfg))
+        _finish(
+            diags,
+            paths,
+            cfg,
+            format_=format_,
+            fail_on=fail_on,
+            baseline=baseline,
+            write_to=write_to,
+            perf=not no_perf,
+            doc=doc_rules_selected(cfg) if doc is None else doc,
+        )
     except ValueError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(2) from e
-    raise typer.Exit(1 if any(d.severity.value == "error" for d in diags) else 0)
 
 
 @app.command("doc")
@@ -135,6 +212,9 @@ def doc_cmd(
     config: Path | None = typer.Option(None, "--config"),
     select: str | None = typer.Option(None, "--select"),
     ignore: str | None = typer.Option(None, "--ignore"),
+    fail_on: str | None = _FAIL_ON,
+    baseline: Path | None = _BASELINE,
+    write_to: Path | None = _WRITE_BASELINE,
 ) -> None:
     if not paths:
         paths = [Path(".")]
@@ -146,11 +226,20 @@ def doc_cmd(
         cfg = replace(cfg, ignore=frozenset(s.strip() for s in ignore.split(",") if s.strip()))
     diags = run_checks(paths, cfg=cfg, perf=False, doc=True, mathjx=True, config_start=run_anchor)
     try:
-        typer.echo(format_diagnostics(diags, format_, cfg=cfg))
+        _finish(
+            diags,
+            paths,
+            cfg,
+            format_=format_,
+            fail_on=fail_on,
+            baseline=baseline,
+            write_to=write_to,
+            perf=False,
+            doc=True,
+        )
     except ValueError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(2) from e
-    raise typer.Exit(1 if any(d.severity.value == "error" for d in diags) else 0)
 
 
 @app.command("score")

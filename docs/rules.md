@@ -10,7 +10,7 @@ Configure rules via **`[jaxlint]`** / **`[tool.jaxlint]`** (see [configuration.m
 | JL003 | error | Python `for`/`while` inside `@jax.jit` / `@jax.grad` | `tests/fixtures/jl003_loop_kernel.py` |
 | JL004 | error | `print`/`open`-style side effects in a kernel | `tests/fixtures/jl004_side_effect.py` |
 | JL005 | off / error* | `.shape` / `jnp.shape` inside kernel; off by default, *an error with `strict-shapes`, a warning when `select` names `JL005` | `tests/fixtures/jl005_shape_in_kernel.py` |
-| JL010 | warning | `jnp.float64` usage | `tests/fixtures/jl010_float64.py` |
+| JL010 | warning | `jnp.float64` in a file that never refers to `jax_enable_x64` | `tests/fixtures/jl010_float64.py` |
 | JL011 | warning | `ShardingSpec` usage | `tests/fixtures/jl011_sharding_spec.py` |
 | JL012 | warning | `/` in a JIT kernel by a divisor with no guard against zero | `tests/fixtures/jl012_div_jit.py` |
 | JL020 | info | Host `for` loop calls a jitted fn or `jnp` op per element and collects results | `tests/fixtures/jl020_host_loop_jitted.py` |
@@ -52,7 +52,7 @@ z = x / 3  # jaxlint: ignore            (bare: all rules on this line)
 | JL003 | Python `for`/`while` traced inside JAX transforms without `scan`/structured loops. A `for` over at most 16 items fixed in the source (`range(3)`, a literal tuple or list, `enumerate` or `zip` of those) is not flagged; it unrolls at trace time. Each loop is judged alone, so nested short loops can still unroll to many steps. |
 | JL004 | Side effects (`print`, `open`, …) referenced inside kernels. |
 | JL005 | Shape introspection (`x.shape`, `jnp.shape`) can break shape polymorphism. Off by default, because under `jit` a shape is static and reading it is normal; turn it on for code exported with symbolic shapes. |
-| JL010 | `float64` doubles memory and slows many GPU kernels versus `float32`/`bfloat16`. Comparing a dtype (`dtype == jnp.float64`) and choosing one (`jnp.float64 if x64 else jnp.float32`) are not flagged. |
+| JL010 | JAX turns `jnp.float64` into `float32` unless `jax_enable_x64` is on, with only a warning at run time, so code that needs the precision does not get it. A file whose code refers to that setting is skipped; a comment or docstring does not count, and x64 turned on in another file is not seen. With x64 on, `float64` doubles memory and slows many GPU kernels. Comparing a dtype (`dtype == jnp.float64`) and choosing one (`jnp.float64 if x64 else jnp.float32`) are not flagged. |
 | JL011 | `ShardingSpec` is legacy; prefer `NamedSharding` with an explicit mesh. |
 | JL012 | Division by zero gives `inf` or NaN. Not flagged when the divisor is a nonzero constant or is guarded: `x + eps` (a positive constant, or a name such as `eps`), its square root, `jnp.maximum(x, 1.0)`, `jnp.clip(x, 1e-6)`, or `jnp.where(ok, x, 1.0)`. A name is followed to its assignments. Division by a plain variable is flagged, because nothing in the source rules out zero. |
 | JL020 | Host loop dispatches a jitted function or `jnp` op per element and collects results; batch with `jax.vmap`. Local jit names only; loops with carries or timing calls are exempt. |

@@ -257,14 +257,14 @@ Common replacements:
 | side-effectful logging | `jax.experimental.io_callback` (see Phase 7) |
 
 **Float precision — production vs parity tests:**
-- **Production kernels:** `float32` or `bfloat16`. Avoid `float64` (JL010 — doubles memory, slows GPU).
+- **Production kernels:** `float32` or `bfloat16`. Avoid `float64`: it doubles memory and slows GPUs, and without x64 it silently becomes `float32` (JL010).
 - **Parity tests only:** enable x64 at module scope:
   ```python
   # conftest.py or top of parity test module
   import jax
   jax.config.update("jax_enable_x64", True)
   ```
-- JL010 exempts test files. The contradiction is intentional: production uses float32; parity tests need float64 to catch precision drift separate from algorithm drift.
+- JL010 skips a file that refers to `jax_enable_x64`, as above. If only `conftest.py` turns it on, JL010 still fires in the test modules. The two precisions are intentional: production uses float32; parity tests need float64 to catch precision drift separate from algorithm drift.
 
 **Run `jaxlint check` again** after JIT conversion.
 

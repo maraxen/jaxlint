@@ -212,6 +212,8 @@ def test_every_documented_key_is_known(tmp_path: Path) -> None:
     values = {"per-file-ignores": "{}", "severity-overrides": "{}", "rubric-threshold": "0.5"}
     values |= {
         "cache-dir": '"c"',
+        "baseline": '"b.json"',
+        "fail-on": '"error"',
         "docstring-style": '"numpy"',
         "sarif-rule-docs-base": '"https://e.org"',
     }

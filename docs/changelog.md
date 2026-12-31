@@ -2,6 +2,14 @@
 
 Notable changes to jaxlint are listed here. Versions match the `version` field in [`pyproject.toml`](https://github.com/maraxen/jaxlint/blob/main/pyproject.toml) at release time.
 
+## 0.7.0
+
+**CI can now fail on warnings, and on new findings only.** Defaults are unchanged: `check` and `doc` still exit with code 1 for errors only.
+
+- **`--fail-on`** (setting `fail-on`): the lowest severity that fails the run: `error`, `warning`, `info` or `never`.
+- **Baseline:** `--write-baseline FILE` records today's findings, and `--baseline FILE` (setting `baseline`) reports only the others. Findings are matched by the text of the line, not its number. See [Fail CI on new findings only](cli.md#fail-ci-on-new-findings-only).
+- **JL010** is now about `jnp.float64` silently giving `float32` when x64 is off. It skips files whose code refers to `jax_enable_x64`, and its message says so. On three real JAX projects it goes from 20 findings to 7.
+
 ## 0.6.0
 
 **A setting of the wrong type is now an error.** `check`, `doc` and `score` exit with code 2 and name the file and key. Until now `strict-shapes = "no"` counted as true, and `ignore = "JL012"` ignored every rule. If your config holds such a value, the upgrade will tell you.

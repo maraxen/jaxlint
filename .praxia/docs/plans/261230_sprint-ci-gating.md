@@ -3,7 +3,7 @@ title: "Sprint: CI gating and JL010"
 description: "Let projects fail CI on warnings and on new findings only; make JL010 about float64 silently becoming float32. Release 0.7.0."
 category: plans
 task_id: 261230_jl-ci-gating
-status: draft
+status: implemented
 ---
 
 # Sprint: CI gating and JL010 (0.7.0)
@@ -22,7 +22,7 @@ One branch (`sprint/261230-jl-ci-gating`), one PR against `main`. Merging and re
 1. **`--fail-on`**: `error` (default), `warning`, `info`, `never`; also a `fail-on` setting. Applies to `check` and `doc`. An unknown value exits 2.
 2. **Baseline**
    - `--write-baseline FILE` records the current findings; `--baseline FILE` (or a `baseline` setting) hides those and reports the rest.
-   - An entry is the rule, the path relative to the config, the text of the source line, and a count. Line numbers are not used, so moving code does not bring a finding back; a second identical finding on an identical line does get reported.
+   - An entry is the rule, the path relative to the baseline file, the text of the source line, and a count. Line numbers are not used, so moving code does not bring a finding back; a second identical finding on an identical line does get reported.
    - A missing, broken or newer-format file exits 2. Entries that no longer match are counted in one line on stderr.
    - Hidden findings are counted on stderr, never in the JSON or SARIF output.
    - Order: rules and inline ignores first, then the baseline, then `--fail-on`.
@@ -32,7 +32,7 @@ One branch (`sprint/261230-jl-ci-gating`), one PR against `main`. Merging and re
 ## Checks
 
 - Tests for each item, including: defaults unchanged from 0.6.0; code moved; line edited; duplicate finding; paths with a different working directory; `--jobs 1` and parallel give the same result; a JAX test that pins the float32 fallback.
-- Findings diff on the three projects: about 16 JL010 gone, none new, all other rules unchanged. The two `joint_decode.py` findings stay.
+- Findings diff on the three projects: 13 JL010 gone (20 to 7; the plan expected about 4, but one file mentions x64 only in a docstring), none new, all other rules unchanged. The two `joint_decode.py` findings stay.
 - Try it for real: baseline aminx, confirm exit 0 with `--fail-on warning`, add a bad line to a scratch copy, confirm exit 1.
 - One independent review before asking about the merge.
 

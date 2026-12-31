@@ -13,27 +13,30 @@ def best_practices_diagnostics(tree: ast.Module, path: Path) -> list[Diagnostic]
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
             setattr(child, "parent", node)  # noqa: B010
-    v = BestPracticesSensor(path, NonzeroChecker(tree))
+    v = BestPracticesSensor(path, NonzeroChecker(tree), handles_x64=_handles_x64(tree))
     v.visit(tree)
     return v.diagnostics
 
 
 class BestPracticesSensor(ast.NodeVisitor):
-    def __init__(self, path: Path, nonzero: NonzeroChecker):
+    def __init__(self, path: Path, nonzero: NonzeroChecker, *, handles_x64: bool):
         self.path = path
         self._nonzero = nonzero
+        self._handles_x64 = handles_x64
         self.diagnostics: list[Diagnostic] = []
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if isinstance(node.value, ast.Name) and node.value.id in ("jnp", "jax_np") and node.attr == "float64":
             if not (
-                _is_dtype_kwarg(node) or _is_host_consumed(node) or _only_chooses_dtype(node)
+                self._handles_x64
+                or _is_dtype_kwarg(node) or _is_host_consumed(node) or _only_chooses_dtype(node)
             ):
                 self.diagnostics.append(
                     Diagnostic(
                         "JL010",
                         Severity.WARNING,
-                        "`jnp.float64` — prefer f32/bf16 unless double precision required.",
+                        "`jnp.float64` gives float32 unless x64 is on, and this file never refers to "
+                        "`jax_enable_x64`. Turn x64 on, or ask for `jnp.float32`.",
                         self.path,
                         node.lineno,
                     )
@@ -63,6 +66,24 @@ class BestPracticesSensor(ast.NodeVisitor):
                     )
                 )
         self.generic_visit(node)
+
+
+def _handles_x64(tree: ast.Module) -> bool:
+    """True when the code (not a comment or a docstring) refers to JAX's x64 setting."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            text = node.id
+        elif isinstance(node, ast.Attribute):
+            text = node.attr
+        elif isinstance(node, ast.alias):
+            text = node.name.rpartition(".")[2]
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value.partition("=")[0]
+        else:
+            continue
+        if text.lower() in ("jax_enable_x64", "enable_x64"):
+            return True
+    return False
 
 
 def _is_inside_kernel(node: ast.AST) -> bool:
