@@ -133,7 +133,8 @@ class NonzeroChecker:
             return False
         reaching = self._reaching(node)
         return bool(reaching) and all(
-            (b.value is not None and _reads_size(b.value)) or _unpacks_shape(b.node)
+            not isinstance(b.node, ast.AugAssign)  # ``n -= m`` is no longer a size
+            and ((b.value is not None and _reads_size(b.value)) or _unpacks_shape(b.node))
             for b in reaching
         )
 
@@ -150,7 +151,10 @@ class NonzeroChecker:
             return any(self._positive(a, depth + 1) for a in [*args[first : first + 1], *named])
         if name == "where" and len(args) == 3:
             arms = args[1:]
-            return any(self._nonzero(a, depth + 1) for a in arms) and not any(
+            # A size alone is no guard: ``where(k > 0, x.shape[0], k)`` can still be zero.
+            return any(
+                self._nonzero(a, depth + 1) and not self._is_size(a) for a in arms
+            ) and not any(
                 self._zero(a, depth + 1) for a in arms
             )
         if name == "astype" and isinstance(call.func, ast.Attribute):
@@ -279,8 +283,8 @@ def _is_shape(node: ast.expr) -> bool:
 def _reads_size(node: ast.expr) -> bool:
     if isinstance(node, ast.Call):
         name = _last_name(node.func)
-        if name == "len":
-            return True
+        if name == "len":  # a comprehension can filter everything out
+            return len(node.args) == 1 and not isinstance(node.args[0], _COMPREHENSIONS)
         return name in ("float", "int") and len(node.args) == 1 and _reads_size(node.args[0])
     if isinstance(node, ast.Attribute):
         return node.attr == "size"

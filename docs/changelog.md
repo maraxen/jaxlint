@@ -8,7 +8,7 @@ Notable changes to jaxlint are listed here. Versions match the `version` field i
 
 - **`# noqa: JL012`** now silences a finding, like `# jaxlint: ignore[JL012]`. A bare `# noqa` still does not.
 - **JL001** no longer treats `x.at[i].set(v)[None]` as a read: the index only adds an axis.
-- **JL003** no longer flags `for _ in range(len(x.shape) - 1)` and other loops over the number of axes.
+- **JL003** no longer flags `for _ in range(len(x.shape) - 1)` or `range(x.ndim)`.
 - **JL012** no longer flags division by a size (`x.shape[0]`, `len(x)`, a name unpacked from `x.shape`) or `jnp.ones(n) / n`.
 
 ## 0.7.0

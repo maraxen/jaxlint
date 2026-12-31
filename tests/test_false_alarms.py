@@ -79,3 +79,43 @@ def test_loop_over_axes(iterable: str, count: int) -> None:
 def test_division_by_a_size(body: str, count: int) -> None:
     assert rules(f"@jax.jit\ndef f(x, k):\n    {body}\n", "JL012") == count
 
+
+@pytest.mark.parametrize(
+    "read", ["[None][0]", "[None, :][0, 1]", "[..., None][1]", "[:][1]", "[()][0]"]
+)
+def test_a_read_after_a_new_axis_still_counts(read: str) -> None:
+    assert rules(f"def f(t, p):\n    return t.at[p].set(1){read}\n", "JL001") == 1
+    assert rules(f"def f(t, p):\n    y = t.at[p].set(1)\n    return y{read}\n", "JL001") == 1
+
+
+@pytest.mark.parametrize(
+    "iterable",
+    [
+        "range(x.ndim, 10000)",
+        "range(x.ndim + 10000)",
+        "range(len(x.shape), 10000)",
+        "range(-10000, x.ndim)",
+    ],
+)
+def test_a_long_loop_that_mentions_the_rank(iterable: str) -> None:
+    source = f"@jax.jit\ndef f(x):\n    for _ in {iterable}:\n        x = x + 1\n    return x\n"
+    assert rules(source, "JL003") == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "n = x.shape[0]\n    n -= x.shape[0]\n    return x / n",
+        "n = k\n    n += x.size\n    return x / n",
+        "return x / jnp.where(k > 0, x.shape[0], k)",
+        "return x / len([v for v in k if v])",
+    ],
+)
+def test_a_size_that_no_longer_guards(body: str) -> None:
+    assert rules(f"@jax.jit\ndef f(x, k):\n    {body}\n", "JL012") == 1
+
+
+def test_where_with_a_size_and_a_constant_is_guarded() -> None:
+    assert (
+        rules("@jax.jit\ndef f(x, k):\n    return x / jnp.where(k, x.shape[0], 1)\n", "JL012") == 0
+    )
