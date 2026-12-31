@@ -43,6 +43,17 @@ def _is_existing_array_ref(node: ast.expr) -> bool:
     return isinstance(node, ast.Name)
 
 
+def _keeps_everything(index: ast.expr) -> bool:
+    """True for ``[None]``, ``[None, :]`` and ``[..., None]``: they add axes and select nothing."""
+
+    def whole(part: ast.expr) -> bool:
+        if isinstance(part, ast.Slice):
+            return part.lower is None and part.upper is None and part.step is None
+        return isinstance(part, ast.Constant) and (part.value is None or part.value is Ellipsis)
+
+    return all(map(whole, index.elts if isinstance(index, ast.Tuple) else [index]))
+
+
 class ScatterGatherVisitor(ast.NodeVisitor):
     def __init__(self, path: Path):
         self.path = path
@@ -90,6 +101,7 @@ class ScatterGatherVisitor(ast.NodeVisitor):
                 and isinstance(child.ctx, ast.Load)
                 and isinstance(child.value, ast.Name)
                 and child.value.id in names
+                and not _keeps_everything(child.slice)
             ):
                 return child.value.id
         return None
@@ -141,7 +153,7 @@ class ScatterGatherVisitor(ast.NodeVisitor):
 
     def visit_Subscript(self, node: ast.Subscript) -> None:
         # Same-expression form: BASE.at[i].set(v)[j] reads the scattered array directly.
-        if isinstance(node.ctx, ast.Load):
+        if isinstance(node.ctx, ast.Load) and not _keeps_everything(node.slice):
             base = self._at_set_base(node.value)
             if base is not None:
                 msg = (
