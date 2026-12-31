@@ -561,7 +561,7 @@ until shown otherwise.** Written into the first design, not retrofitted after a 
   box (titanix) only raise load. Vectorise first, then size workers to the cores that are
   actually free.
 
-(Learned 2026-10-16, denxity QB-MI coverage run: each bootstrap replicate looped B=200
+(Learned 2026-10-16, one production run: each bootstrap replicate looped B=200
 host-side NSB entropy fits per target, ~7 ms each at K=16, and cells cost 30–98 s per
 replicate at production size; ~270 chunks × 16 workers ran for most of a day on a shared
 20-core box. No profile at production shapes was taken before launch.)
