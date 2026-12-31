@@ -8,6 +8,10 @@ from pathlib import Path
 from jaxlint.core.diagnostic import Diagnostic, Severity
 from jaxlint.core.sensors._nonzero import NonzeroChecker
 
+# Calls that set the value; ``getattr(config, name, False)`` and ``environ.get`` only read it.
+_SETTERS = ("update", "setdefault", "setenv", "putenv", "enable_x64")
+_OFF = ("false", "0", "", "none")
+
 
 def best_practices_diagnostics(tree: ast.Module, path: Path) -> list[Diagnostic]:
     for node in ast.walk(tree):
@@ -69,7 +73,10 @@ class BestPracticesSensor(ast.NodeVisitor):
 
 
 def _handles_x64(tree: ast.Module) -> bool:
-    """True when the code (not a comment or a docstring) refers to JAX's x64 setting."""
+    """True when the code (not a comment or a docstring) refers to JAX's x64 setting.
+
+    Turning it off does not count.
+    """
     for node in ast.walk(tree):
         if isinstance(node, ast.Name):
             text = node.id
@@ -81,9 +88,31 @@ def _handles_x64(tree: ast.Module) -> bool:
             text = node.value.partition("=")[0]
         else:
             continue
-        if text.lower() in ("jax_enable_x64", "enable_x64"):
+        if text.lower() in ("jax_enable_x64", "enable_x64") and not _turned_off(node):
             return True
     return False
+
+
+def _turned_off(setting: ast.AST) -> bool:
+    """True for ``update("jax_enable_x64", False)``, ``env["JAX_ENABLE_X64"] = "0"`` and such."""
+    if isinstance(setting, ast.Constant) and "=" in str(setting.value):
+        return str(setting.value).partition("=")[2].strip().lower() in _OFF
+    node, parent = setting, getattr(setting, "parent", None)
+    while isinstance(parent, (ast.Attribute, ast.Subscript)):
+        node, parent = parent, getattr(parent, "parent", None)
+    value: ast.expr | None = None
+    if isinstance(parent, ast.Assign) and node in parent.targets:
+        value = parent.value
+    elif isinstance(parent, ast.Call) and _called_name(parent) in _SETTERS:
+        # The argument after the setting, or the first one of ``enable_x64(False)``.
+        values: list[ast.expr] = [*parent.args, *(k.value for k in parent.keywords)]
+        after = next((i + 1 for i, v in enumerate(values) if v is node), 0)
+        value = values[after] if after < len(values) else None
+    return isinstance(value, ast.Constant) and str(value.value).strip().lower() in _OFF
+
+
+def _called_name(call: ast.Call) -> str:
+    return ast.unparse(call.func).rpartition(".")[2]
 
 
 def _is_inside_kernel(node: ast.AST) -> bool:

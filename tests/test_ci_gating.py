@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -102,14 +103,92 @@ GATE = ("check", "src", "--baseline", "base.json", "--fail-on", "warning")
         (_source(WARNING, WARNING), ["JL012"]),  # the same line a second time
         (_source("    y = x / (d - 1)\n"), ["JL012"]),  # the line was edited
         (_source(WARNING, ERROR), ["JL004"]),
+        (_source(WARNING).replace("def f", "def h"), ["JL012"]),  # another function
+        (_source(WARNING).replace("\n", "\r\n"), []),
+        ("\ufeff" + _source(WARNING), []),
         ("X = '\x0c'\n" + _source(WARNING), []),  # a form feed is not a line break
     ],
 )
 def test_only_new_findings_are_reported(accepted: Path, source: str, new: list[str]) -> None:
-    (accepted / "src/a.py").write_text(source)
+    (accepted / "src/a.py").write_text(source, encoding="utf-8", newline="")
     code, found, _ = run(*GATE)
     assert (code, found) == (1 if new else 0, new)
     assert run(*GATE, "--jobs", "1")[:2] == (code, found)
+
+
+def test_a_new_docstring_finding_is_not_hidden_by_a_fixed_one(project: Path) -> None:
+    bad = 'def {}(x):\n    """\n    Do it.\n    """\n    return x\n\n\n'
+    good = bad.replace(
+        "Do it.\n",
+        "Do it.\n\n    Parameters\n    ----------\n    x : int\n"
+        "\n    Returns\n    -------\n    int\n",
+    )
+    (project / "src/a.py").write_text(bad.format("old"))
+    run("doc", "src", "--write-baseline", "docs.json")
+    (project / "src/a.py").write_text(good.format("old"))
+    assert run("doc", "src")[:2] == (0, [])
+    (project / "src/a.py").write_text(good.format("old") + bad.format("brand_new"))
+    code, found, _ = run("doc", "src", "--baseline", "docs.json")
+    assert code == 1 and set(found) == {"JD002"}
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            "    y = (\n        x\n        / d\n    )\n",
+            "    y = (\n        x\n        / x\n    )\n",
+        ),
+        ("    if x is d:\n        y = x / d\n", "    if x is d:\n        y = x / x\n"),
+        (
+            "    for i in range(\n        99\n    ):\n        pass\n",
+            "    for i in range(\n        98\n    ):\n        pass\n",
+        ),
+    ],
+)
+def test_an_edited_statement_is_new(project: Path, before: str, after: str) -> None:
+    (project / "src/a.py").write_text(_source(before))
+    run("check", "src", "--write-baseline", "base.json")
+    (project / "src/a.py").write_text("\n\n" + _source("    z = 1\n", before))
+    assert run(*GATE)[:2] == (0, [])
+    (project / "src/a.py").write_text(_source(after))
+    assert run(*GATE)[0] == 1
+
+
+def test_loop_body_is_not_part_of_a_loop_finding(project: Path) -> None:
+    (project / "src/a.py").write_text(INFO_SOURCE)
+    run("check", "src", "--write-baseline", "base.json")
+    (project / "src/a.py").write_text(INFO_SOURCE.replace("stat(x, b)", "stat(x, b + 1)"))
+    assert run("check", "src", "--baseline", "base.json", "--fail-on", "info")[:2] == (0, [])
+
+
+def test_every_block_kind_can_be_described(project: Path) -> None:
+    line = "y = x / d\n"
+    body = (
+        "    try:\n        "
+        + line
+        + "    except A:\n        "
+        + line
+        + "    finally:\n        "
+        + line
+        + "    match x:\n        case 1:\n            "
+        + line
+        + "        case _:\n            "
+        + line
+        + "    with a, b:\n        "
+        + line
+        + "    while x:\n        "
+        + line
+        + "    else:\n        "
+        + line
+        + "    if x: "
+        + line
+    )
+    (project / "src/a.py").write_text(_source(body))
+    found = run("check", "src", "--select", "JL012")[1]
+    assert len(found) == 9
+    run("check", "src", "--write-baseline", "base.json")
+    assert run(*GATE)[:2] == (0, [])
 
 
 def test_same_line_in_another_file_is_new(accepted: Path) -> None:
@@ -177,7 +256,7 @@ def test_baseline_with_sarif(accepted: Path) -> None:
     assert json.loads(result.stdout)["runs"][0]["results"] == []
 
 
-ENTRY = '{"path": "src/a.py", "rule": "JL012", "line": "y = x / d", "count": %s}'
+ENTRY = '{"path": "src/a.py", "rule": "JL012", "scope": "f", "line": "y", "count": %s}'
 
 
 @pytest.mark.parametrize(
@@ -209,14 +288,36 @@ def test_writing_never_replaces_another_file(accepted: Path) -> None:
     assert code == 2 and "not overwritten" in err
     assert (accepted / "src/a.py").read_text() == source
     assert run("check", "src", "--write-baseline", "none/base.json")[0] == 2
+    before = (accepted / "base.json").read_text()
+    code, _, err = run("check", "scr", "--write-baseline", "base.json")
+    assert code == 2 and "no Python files" in err
+    assert (accepted / "base.json").read_text() == before
     assert run(*GATE, "--write-baseline", "base.json")[0] == 2
+
+
+def test_file_name_that_is_not_utf8(accepted: Path) -> None:
+    odd = os.fsencode(accepted / "src") + b"/odd\xff.py"
+    try:
+        with open(odd, "wb") as f:
+            f.write(_source(WARNING).encode())
+    except OSError:
+        pytest.skip("the file system does not allow such a name")
+    assert "recorded 2" in run("check", "src", "--write-baseline", "base.json")[2]
+    assert "2 accepted" in run(*GATE)[2]
+
+
+def test_syntax_error_is_not_stale(accepted: Path) -> None:
+    (accepted / "src/a.py").write_text("def f(:\n")
+    assert "no longer occur" not in run(*GATE)[2]
 
 
 def test_written_file_is_stable(accepted: Path) -> None:
     before = (accepted / "base.json").read_text()
     assert json.loads(before) == {
         "jaxlint-baseline": 1,
-        "findings": [{"path": "src/a.py", "rule": "JL012", "line": "y = x / d", "count": 1}],
+        "findings": [
+            {"path": "src/a.py", "rule": "JL012", "scope": "f", "line": "y = x / d", "count": 1}
+        ],
     }
     run("check", "src", "--write-baseline", "base.json")
     assert (accepted / "base.json").read_text() == before
@@ -238,6 +339,17 @@ def test_config_defaults(project: Path) -> None:
         ("from jax.experimental import enable_x64", False),
         ('os.environ["JAX_ENABLE_X64"] = "1"', False),
         ('ENV = ["JAX_ENABLE_X64=1"]', False),
+        ('jax.config.update("jax_enable_x64", x64)', False),
+        ('a = getattr(jax.config, "jax_enable_x64", False)', False),
+        ('a = os.environ.get("JAX_ENABLE_X64", "0")', False),
+        ("with enable_x64():\n    pass", False),
+        ("with enable_x64(True):\n    pass", False),
+        ('jax.config.update("jax_enable_x64", False)', True),
+        ("jax.config.jax_enable_x64 = False", True),
+        ('os.environ["JAX_ENABLE_X64"] = "0"', True),
+        ('os.environ.setdefault("JAX_ENABLE_X64", "0")', True),
+        ('ENV = ["JAX_ENABLE_X64=false"]', True),
+        ("with jax.experimental.enable_x64(False):\n    pass", True),
         ("# needs jax_enable_x64", True),
         ('"""Needs jax_enable_x64."""', True),
         ('log("set jax_enable_x64 first")', True),

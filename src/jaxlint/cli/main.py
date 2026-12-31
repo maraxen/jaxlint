@@ -95,6 +95,8 @@ def _finish(
     if write_to is not None:
         if baseline is not None:
             raise ValueError("use either --baseline or --write-baseline, not both")
+        if not resolve_paths(paths):
+            raise ValueError("no Python files found, so no baseline was written")
         count = write_baseline(write_to, diags)
         typer.echo(f"recorded {count} finding(s) in {write_to}", err=True)
         raise typer.Exit(0)

@@ -22,7 +22,7 @@ One branch (`sprint/261230-jl-ci-gating`), one PR against `main`. Merging and re
 1. **`--fail-on`**: `error` (default), `warning`, `info`, `never`; also a `fail-on` setting. Applies to `check` and `doc`. An unknown value exits 2.
 2. **Baseline**
    - `--write-baseline FILE` records the current findings; `--baseline FILE` (or a `baseline` setting) hides those and reports the rest.
-   - An entry is the rule, the path relative to the baseline file, the text of the source line, and a count. Line numbers are not used, so moving code does not bring a finding back; a second identical finding on an identical line does get reported.
+   - An entry is the rule, the path relative to the baseline file, the enclosing function or class, the text of the statement, and a count. Line numbers are not used, so moving code does not bring a finding back; a second identical statement does get reported. (The first version used only the first line; review showed that one docstring finding could then hide another.)
    - A missing, broken or newer-format file exits 2. Entries that no longer match are counted in one line on stderr.
    - Hidden findings are counted on stderr, never in the JSON or SARIF output.
    - Order: rules and inline ignores first, then the baseline, then `--fail-on`.
