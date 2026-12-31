@@ -144,3 +144,15 @@ def test_check_follows_config_defaults_and_reports_config_warnings(tmp_path: Pat
         assert [d["rule_id"] for d in payload["diagnostics"]] == ["JL010"]
         assert len(payload["meta"]["config_warnings"]) == 1
         assert "'exclude'" in payload["meta"]["config_warnings"][0]
+
+
+def test_check_reports_a_broken_config(tmp_path: Path) -> None:
+    (tmp_path / "jaxlint.toml").write_text('[jaxlint]\nstrict-shapes = "no"\n', encoding="utf-8")
+    path = tmp_path / "m.py"
+    path.write_text("x = 1\n", encoding="utf-8")
+    for args in (([str(path)], None, "snippet.py"), (None, "x = 1\n", str(path))):
+        payload = json.loads(jaxlint_check_impl(*args, structured=True))
+        assert payload["success"] is False
+        assert payload["error"]["code"] == "invalid_config"
+        assert "strict-shapes" in payload["error"]["message"]
+        assert jaxlint_check_impl(*args).startswith("error:")

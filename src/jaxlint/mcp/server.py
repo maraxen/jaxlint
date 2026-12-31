@@ -150,6 +150,19 @@ def jaxlint_check_impl(
     def elapsed_ms() -> float:
         return (time.perf_counter() - t0) * 1000.0
 
+    def config_error(exc: ValueError) -> str:
+        if not structured:
+            return f"error: {exc}"
+        return _structured_response(
+            success=False,
+            diagnostics=[],
+            error={"code": "invalid_config", "message": str(exc)},
+            elapsed_ms=elapsed_ms(),
+            paths_resolved=0,
+            jobs=requested_jobs,
+            cache_dir=requested_cache_dir,
+        )
+
     has_paths = bool(paths)
     has_source = source is not None
 
@@ -198,7 +211,10 @@ def jaxlint_check_impl(
                 cache_dir=requested_cache_dir,
             )
         vp = Path(virtual_path)
-        cfg = load_config(vp.parent)
+        try:
+            cfg = load_config(vp.parent)
+        except ValueError as e:
+            return config_error(e)
         diags = diagnostics_for_python_source(vp, source, cfg=cfg)
         if not structured:
             return format_json(diags)
@@ -216,7 +232,10 @@ def jaxlint_check_impl(
     assert paths is not None
     resolved_paths = [Path(p).expanduser().resolve() for p in paths]
     anchor = resolved_paths[0].parent if resolved_paths else Path.cwd()
-    cfg = load_config(anchor)
+    try:
+        cfg = load_config(anchor)
+    except ValueError as e:
+        return config_error(e)
     cache_path = Path(cache_dir).expanduser().resolve() if cache_dir is not None else None
 
     try:

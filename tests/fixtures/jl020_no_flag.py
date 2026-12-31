@@ -1,4 +1,4 @@
-# jaxlint-expect: JD001, JL002, JL003
+# jaxlint-expect: JD001, JL003
 import time
 
 import jax

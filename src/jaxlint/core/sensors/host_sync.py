@@ -32,7 +32,7 @@ _JAX_SYNCS = {
     "jax.device_get": "jax.device_get()",
     "jax.block_until_ready": "jax.block_until_ready()",
 }
-# jax.* calls that return host values or callables, not device arrays.
+# jax.* calls that return host values, shapes, dtypes or callables, not device arrays.
 _JAX_NON_DEVICE = KERNEL_FAMILY | frozenset(
     {
         "jax.device_get",
@@ -42,6 +42,15 @@ _JAX_NON_DEVICE = KERNEL_FAMILY | frozenset(
         "jax.local_device_count",
         "jax.process_index",
         "jax.process_count",
+        "jax.eval_shape",
+        "jax.numpy.shape",
+        "jax.numpy.ndim",
+        "jax.numpy.size",
+        "jax.numpy.dtype",
+        "jax.numpy.result_type",
+        "jax.numpy.issubdtype",
+        "jax.numpy.finfo",
+        "jax.numpy.iinfo",
     }
 )
 # Attributes of a device array that are host metadata, not device values.
@@ -168,9 +177,10 @@ def _taint_target(
             for t, v in zip(target.elts, value.elts, strict=True):
                 _taint_target(t, v, tainted, aliases, jit_table)
         elif _is_device(value, tainted, aliases, jit_table):
-            for node in ast.walk(target):
-                if isinstance(node, ast.Name):
-                    tainted.add(node.id)
+            # Only plain names: ``self.a, self.b = step(x)`` says nothing about ``self``.
+            for elt in target.elts:
+                inner = elt.value if isinstance(elt, ast.Starred) else elt
+                _taint_target(inner, value, tainted, aliases, jit_table)
 
 
 def _is_device(

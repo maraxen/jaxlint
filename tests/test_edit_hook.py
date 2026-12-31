@@ -211,11 +211,11 @@ def test_block_flag_on_with_only_warnings_does_not_block(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _project(tmp_path, block=True)
-    target = _copy_fixture(project, "jl002_short_jit.py")  # JL002 is a warning, no error finding
+    target = _copy_fixture(project, "jl012_div_jit.py")  # JL012 is a warning, no error finding
     code, out = _run(monkeypatch, _payload(target))
     assert code == 0
     assert "decision" not in json.loads(out)
-    assert "JL002" in _context(out)
+    assert "JL012" in _context(out)
 
 
 def test_block_flag_off_emits_context_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

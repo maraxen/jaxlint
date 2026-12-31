@@ -7,7 +7,7 @@ when_to_use: 'Triggers: tracer error, jit, vmap, NaN, recompile.'
 
 ## When to Use This Skill
 
-Activate this skill when writing JAX code at the function/kernel level (single process, one or a few devices), or when jaxlint surfaces rule violations (JL001, JL002, etc.). Triggers include: tracer errors, NaN/Inf propagation, out-of-memory during JIT, unexpected recompilation, shape mismatches, or performance problems. **Do not use for**: multi-host distributed (see future distributed-jax skill), IREE export (see exporting-jax), or Equinox modules (see using-equinox).
+Activate this skill when writing JAX code at the function/kernel level (single process, one or a few devices), or when jaxlint surfaces rule violations (JL001, JL003, etc.). Triggers include: tracer errors, NaN/Inf propagation, out-of-memory during JIT, unexpected recompilation, shape mismatches, or performance problems. **Do not use for**: multi-host distributed (see future distributed-jax skill), IREE export (see exporting-jax), or Equinox modules (see using-equinox).
 
 ## Symptom-to-Fix Table (Quick Reference)
 
@@ -521,16 +521,16 @@ print(lowered.as_text())  # View IR
 
 ## jaxlint Feedback Loop
 
-Run `jaxlint check src/` to surface JAX anti-patterns and rule violations. **JL001** flags a scatter into an existing array that is read back at once (`y = h.at[i].set(v)`, then `y[j]`), which should usually be a gather plus `jnp.where`; building a lookup array with `.at[].set()` and indexing it later is fine. **JL002** flags `@jax.jit` on a short helper, which can block fusion. For the full rule catalog and detailed guidance on each rule, see the `using-jaxlint` skill.
+Run `jaxlint check src/` to surface JAX anti-patterns and rule violations. **JL001** flags a scatter into an existing array that is read back at once (`y = h.at[i].set(v)`, then `y[j]`), which should usually be a gather plus `jnp.where`; building a lookup array with `.at[].set()` and indexing it later is fine. For the full rule catalog and detailed guidance on each rule, see the `using-jaxlint` skill.
 
 **Quick example:**
 ```bash
 jaxlint check src/
 # JL001: scatter into `h` read back immediately in src/model.py:45 (use gather + jnp.where)
-# JL002: short helper has @jax.jit in src/utils.py:12
+# JL003: Python loop inside a jitted function in src/utils.py:12
 ```
 
-Interpret output as actionable refactoring: rewrite scatter-then-gather, move JIT from small helpers to the outer function, remove Python control flow that depends on tracers.
+Interpret output as actionable refactoring: rewrite scatter-then-gather, remove Python control flow that depends on tracers.
 
 ## Vectorize everything you can — and profile at production shapes
 
@@ -561,7 +561,7 @@ until shown otherwise.** Written into the first design, not retrofitted after a 
   box (titanix) only raise load. Vectorise first, then size workers to the cores that are
   actually free.
 
-(Learned 2026-10-16, denxity QB-MI coverage run: each bootstrap replicate looped B=200
+(Learned 2026-10-16, one production run: each bootstrap replicate looped B=200
 host-side NSB entropy fits per target, ~7 ms each at K=16, and cells cost 30–98 s per
 replicate at production size; ~270 chunks × 16 workers ran for most of a day on a shared
 20-core box. No profile at production shapes was taken before launch.)

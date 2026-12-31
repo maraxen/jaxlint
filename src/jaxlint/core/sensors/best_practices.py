@@ -6,20 +6,22 @@ import ast
 from pathlib import Path
 
 from jaxlint.core.diagnostic import Diagnostic, Severity
+from jaxlint.core.sensors._nonzero import NonzeroChecker
 
 
 def best_practices_diagnostics(tree: ast.Module, path: Path) -> list[Diagnostic]:
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
             setattr(child, "parent", node)  # noqa: B010
-    v = BestPracticesSensor(path)
+    v = BestPracticesSensor(path, NonzeroChecker(tree))
     v.visit(tree)
     return v.diagnostics
 
 
 class BestPracticesSensor(ast.NodeVisitor):
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, nonzero: NonzeroChecker):
         self.path = path
+        self._nonzero = nonzero
         self.diagnostics: list[Diagnostic] = []
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
@@ -50,7 +52,7 @@ class BestPracticesSensor(ast.NodeVisitor):
 
     def visit_BinOp(self, node: ast.BinOp) -> None:
         if isinstance(node.op, ast.Div) and _is_inside_kernel(node):
-            if not _is_provably_nonzero(node.right):
+            if not self._nonzero.is_guarded(node.right):
                 self.diagnostics.append(
                     Diagnostic(
                         "JL012",
@@ -74,72 +76,6 @@ def _is_inside_kernel(node: ast.AST) -> bool:
 
 def _has_jit_in_str(d: ast.expr) -> bool:
     return "jit" in ast.unparse(d)
-
-
-def _is_provably_nonzero(node: ast.expr) -> bool:
-    """Return True when divisor is statically bounded away from zero.
-
-    Covers jnp.maximum(x, c) with c > 0, expr + eps with eps > 0, and
-    Name nodes whose most-recent same-scope assignment satisfies either rule.
-    """
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-        if node.func.attr == "maximum" and len(node.args) == 2:
-            for arg in node.args:
-                if isinstance(arg, ast.Constant) and isinstance(arg.value, (int, float)) and arg.value > 0:
-                    return True
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        for operand in (node.left, node.right):
-            if isinstance(operand, ast.Constant) and isinstance(operand.value, (int, float)) and operand.value > 0:
-                return True
-    # If the divisor is a local variable, check its most recent assignment.
-    if isinstance(node, ast.Name):
-        defn = _find_most_recent_assign(node)
-        if defn is not None:
-            return _is_provably_nonzero(defn)
-    return False
-
-
-def _find_most_recent_assign(name_node: ast.Name) -> ast.expr | None:
-    """Return the RHS of the most recent simple assignment to name_node in its enclosing body."""
-    target = name_node.id
-    curr: ast.AST | None = name_node
-    while curr is not None:
-        parent = getattr(curr, "parent", None)
-        if parent is None:
-            break
-        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
-            body = parent.body
-            # Find the index of the statement containing curr
-            stmt_ancestor = _stmt_ancestor(name_node, parent)
-            if stmt_ancestor is None:
-                break
-            try:
-                cut = body.index(stmt_ancestor)
-            except ValueError:
-                break
-            # Scan backward for a simple assignment: target = <expr>
-            for stmt in reversed(body[:cut]):
-                if (
-                    isinstance(stmt, ast.Assign)
-                    and len(stmt.targets) == 1
-                    and isinstance(stmt.targets[0], ast.Name)
-                    and stmt.targets[0].id == target
-                ):
-                    return stmt.value
-            break
-        curr = parent
-    return None
-
-
-def _stmt_ancestor(node: ast.AST, func_or_module: ast.AST) -> ast.stmt | None:
-    """Return the direct-child statement of func_or_module that contains node."""
-    body: list[ast.stmt] = getattr(func_or_module, "body", [])
-    curr: ast.AST | None = node
-    while curr is not None:
-        if isinstance(curr, ast.stmt) and curr in body:
-            return curr
-        curr = getattr(curr, "parent", None)
-    return None
 
 
 def _is_dtype_kwarg(node: ast.AST) -> bool:

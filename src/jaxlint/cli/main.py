@@ -40,9 +40,16 @@ def _config_anchor(config: Path | None) -> Path:
     return resolved.parent if resolved.is_file() else resolved
 
 
-def _echo_config_warnings(cfg: LintConfig) -> None:
+def _load_config_or_exit(config: Path | None) -> LintConfig:
+    """Load the config and print its warnings; a broken config exits with code 2."""
+    try:
+        cfg = load_config(Path(config).resolve() if config else None)
+    except ValueError as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
     for message in cfg.warnings:
         typer.echo(f"warning: {message}", err=True)
+    return cfg
 
 
 @app.command("check")
@@ -89,9 +96,7 @@ def check_cmd(
 ) -> None:
     if not paths:
         paths = [Path(".")]
-    cfg_source = Path(config).resolve() if config else None
-    cfg = load_config(cfg_source)
-    _echo_config_warnings(cfg)
+    cfg = _load_config_or_exit(config)
     run_anchor = _config_anchor(config)
     if select:
         cfg = replace(cfg, select=frozenset(s.strip() for s in select.split(",") if s.strip()))
@@ -133,9 +138,7 @@ def doc_cmd(
 ) -> None:
     if not paths:
         paths = [Path(".")]
-    cfg_source = Path(config).resolve() if config else None
-    cfg = load_config(cfg_source)
-    _echo_config_warnings(cfg)
+    cfg = _load_config_or_exit(config)
     run_anchor = _config_anchor(config)
     if select:
         cfg = replace(cfg, select=frozenset(s.strip() for s in select.split(",") if s.strip()))
@@ -160,9 +163,7 @@ def score_cmd(
     threshold: float | None = typer.Option(None, "--threshold"),
     config: Path | None = typer.Option(None, "--config"),
 ) -> None:
-    cfg_source = Path(config).resolve() if config else None
-    cfg = load_config(cfg_source)
-    _echo_config_warnings(cfg)
+    cfg = _load_config_or_exit(config)
     th = threshold if threshold is not None else cfg.rubric_threshold
     scorer = RubricScorer()
 

@@ -1,5 +1,5 @@
-# jaxlint-expect: JL002
-"""JL002: short @jax.jit helper."""
+# jaxlint-expect: none
+"""A short @jax.jit helper is fine: XLA inlines it (JL002, retired in 0.6.0)."""
 
 import jax
 

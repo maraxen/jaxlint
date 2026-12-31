@@ -53,6 +53,10 @@ Matching is implemented by `pattern_matches` in `jaxlint.core.config`:
 
 `per-file-ignores` keys are globs relative to the directory of the config file: `"src/**"`, `"tests/**"`, `"scripts/run.py"`. `*` stays within one directory and `**` spans any number of them, including none: `"src/*.py"` covers `src/a.py` only, `"src/**/*.py"` covers every Python file under `src`. A glob is also tried with plain `fnmatch` against the path as jaxlint prints it (absolute for `check`), where `*` matches `/` too, so `"*tests/*"` works for files outside that directory. Values can be a **single string** or a **list of strings**; each entry uses the same pattern rules as `ignore`.
 
+### Wrong types
+
+`select`, `ignore`, `required-sections` and `section-order` accept a single string as a one-entry list: `ignore = "JL012"` is `ignore = ["JL012"]`. Any other value of the wrong type is an error that names the file and the key, and the command exits with code 2. For example, `strict-shapes = "no"` must be `false`.
+
 ### Unknown keys
 
 A key that is not in the table above has no effect. `jaxlint check`, `doc` and `score` print a warning on stderr that names it and the closest valid key; the exit code does not change. They also warn about settings in `jaxlint.toml` outside the `[jaxlint]` table and about a misspelled `[tool.jaxlint]`. The language server logs the same warnings. Keys use hyphens: `per_file_ignores` is not `per-file-ignores`.
@@ -96,7 +100,7 @@ The same layout under **`[tool.jaxlint]`** / **`[tool.jaxlint.severity-overrides
 
 ```toml
 [jaxlint]
-ignore = ["JL002"]
+ignore = ["JL010"]
 
 [jaxlint.per-file-ignores]
 "experimental/**" = ["JL012"]

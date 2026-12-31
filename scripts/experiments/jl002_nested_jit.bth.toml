@@ -1,0 +1,58 @@
+[experiment]
+hypothesis = "On CPU, jax.jit on a small helper changes neither the number of fusions nor the number of calls in the compiled caller, and does not slow it by more than 10%. If so, JL002's reason is false and the rule is retired; if not, retirement stops and goes back to the owner."
+stage_name = "validation"
+novel = true
+
+# History, written before the second run.
+# - An untracked look on 2026-12-30 covered two_calls, scan, grad and vmap in a similar form.
+# - Run 4b8d334e (2026-12-30) recorded instrument_failed. Its control, an optimization barrier, does
+#   not block fusion on CPU. It showed 0 of 9 structures changed, and runtime ratios of 0.88 to 1.16
+#   (one case above 1.10) on a machine at a load of about 100.
+# Changed since: the control, a plain-against-plain noise check, and the fastest run instead of the
+# median, with smaller arrays and more repeats. The cases and the 10% bound are as first registered.
+# - The second run (2026-12-30) recorded instrument_failed too: 0 of 9 structures changed and the new
+#   control showed in 9 of 9, but identical code timed up to 26% apart (limit then 5%), at a load of
+#   about 60. Runtime ratios were 0.86 to 1.31.
+# Changed since: arrays of 20,000 instead of 200,000, 3,000 repeats instead of 200, and a noise limit
+# of 8%. These were chosen by timing plain against plain only, on four cases (at most 6% apart at
+# 4,000 repeats). The limit stays below the 10% effect being tested.
+# Only an instrument_failed run may be repeated.
+
+[outcomes.instrument_failed]
+condition = "n_control_detected < n_cases OR noise_ratio > 1.08"
+decision = "fix the measurement or wait for a quieter machine; conclude nothing"
+reasoning = "a call that XLA must keep has to show up in every case, and identical code has to time the same"
+is_residual = false
+
+[outcomes.pass]
+condition = "n_control_detected >= n_cases AND noise_ratio <= 1.08 AND n_structure_changed = 0 AND max_runtime_ratio <= 1.10"
+decision = "retire JL002"
+reasoning = "XLA inlines the nested jit"
+is_residual = false
+
+[outcomes.fail]
+condition = "n_control_detected >= n_cases AND noise_ratio <= 1.08 AND (n_structure_changed > 0 OR max_runtime_ratio > 1.10)"
+decision = "do not retire JL002; report to the owner"
+reasoning = "a nested jit does affect the compiled caller in at least one case"
+is_residual = true
+
+[breakdown]
+unit = "case"
+
+[breakdown.aggregates.max_runtime_ratio]
+direction = "max"
+bound = 1.10
+
+[result_schema]
+backend = "str"
+jax_version = "str"
+n_cases = "int"
+n_structure_changed = "int"
+n_control_detected = "int"
+noise_ratio = "float"
+max_runtime_ratio = "float"
+max_runtime_ratio__worst_unit = "str"
+max_runtime_ratio__second = "float"
+max_runtime_ratio__median = "float"
+max_runtime_ratio__n_units = "int"
+max_runtime_ratio__n_over = "int"

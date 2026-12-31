@@ -58,12 +58,11 @@ jaxlint check --no-perf file.py  # skip performance (AST) sensors only
 | Rule | Severity | What it catches | Quick fix |
 |------|----------|-----------------|-----------|
 | **JL001** | ERROR | `.at[].set()` on an existing array, read back in the same expression or the next statement | Gather first, then `jnp.where`; building a new lookup array is not flagged |
-| **JL002** | WARNING | Short function has `@jax.jit` — may block fusion if used as helper | Remove JIT from helper functions or inline them |
 | **JL003** | ERROR | Python `for`/`while` traced inside `@jax.jit` or `@jax.grad`, except a short loop fixed in the source such as `range(3)` | Use `jax.lax.scan`, `fori_loop`, or move loop outside the kernel |
 | **JL004** | ERROR | `print`/`open`/file I/O inside a JAX kernel | Move I/O outside the JIT boundary or use callbacks |
 | **JL005** | WARNING, off by default | `.shape` or `jnp.shape` inside kernel (matters only for symbolic shapes) | Turn on with `strict-shapes = true` (error) or `JL005` in `select`; use shape arguments passed in |
 | **JL010** | WARNING | `jnp.float64` requested (comparing a dtype or choosing a precision is not flagged) — prefer f32/bf16 unless double precision is required | Change to `jnp.float32` or `jnp.bfloat16` |
-| **JL012** | WARNING | Division in JIT kernel without safe reciprocal | Add zero checks or use `jnp.where` for safe division |
+| **JL012** | WARNING | Division in JIT kernel by a divisor with no guard against zero | If zero is possible, guard the divisor: `x + eps`, `jnp.maximum(x, eps)` or `jnp.where(ok, x, 1.0)`; the rule recognises these. If it cannot be zero, add `# jaxlint: ignore[JL012]` |
 | **JL024** | WARNING | One `jax.random` key drawn from twice in a scope (a draw or split of an already-consumed key), or drawn from on every pass of a loop, with no split or fold_in between | `key, sub = jax.random.split(key)` before each draw; deliberate reuse: `# jaxlint: ignore[JL024]` |
 | **JD001** | ERROR | Public function/class missing docstring | Add a docstring (no underscores in name → public) |
 | **JD002** | ERROR | Docstring missing required section (e.g., Parameters, Returns) | Add the section; configure `required-sections` in config |
@@ -103,7 +102,7 @@ See `docs/lsp.md` for setup details and `JAXLINT_LSP_DEBOUNCE_MS` env var to adj
 ```toml
 [tool.jaxlint]
 select = ["JL", "JD"]           # default: every JL rule except JL005; naming JD/JM adds docstring rules
-ignore = ["JL002", "JD003"]     # rules to ignore (can also use CLI --ignore JL002,JD003)
+ignore = ["JL010", "JD003"]     # rules to ignore (can also use CLI --ignore JL010,JD003)
 # strict-shapes = true          # turn JL005 on, as an error
 required-sections = ["Parameters", "Returns"]  # for JD002
 section-order = ["Summary", "Parameters", "Returns", "Raises"]  # for JD003

@@ -9,10 +9,10 @@ signals add recall for loops the name rule misses (one diagnostic per loop, seve
 - S3 indexing keys: ``range(...)`` with a single-name target ``i`` and ``K[i]`` in a call argument,
   where ``K`` is split-derived, or a ``keys``-like parameter in a module that imports JAX.
 
-Guards for S1-S3: a loop that carries state (an iteration reads a name before setting it, and the
-body sets that name; advancing a key with ``split`` or ``fold_in`` does not count) is skipped; S2 and
-S3 do not apply inside ``__init__`` or ``__post_init__``. Loops inside a JIT/GRAD kernel are
-skipped.
+Guards: a loop that carries state (an iteration reads a name before setting it, and the body sets
+that name; advancing a key with ``split`` or ``fold_in`` does not count) is skipped, for the name
+rule only when a call computes from that value; S2 and S3 do not apply inside ``__init__`` or ``__post_init__``. The name rule also skips loops that read a stopwatch
+and names that count spatial copies (``n_reps_per_dim``). Loops inside a JIT/GRAD kernel are skipped.
 """
 
 from __future__ import annotations
@@ -31,6 +31,13 @@ _REPLICATE_RE = re.compile(
     r"|n_?trial|n_?seed|n_?sample",
     re.IGNORECASE,
 )
+# Copies of a box along an axis, such as ``n_reps_per_dim``: tiles, not replicates.
+_SPATIAL_RE = re.compile(r"rep(?:s|licas?|licates?)?_per_(?:dim|axis|side)", re.IGNORECASE)
+_COLLECTING: frozenset[str] = frozenset(
+    {"append", "concat", "concatenate", "stack", "hstack", "vstack", "column_stack"}
+    | {"maximum", "minimum", "add", "logaddexp"}
+)
+_STOPWATCH: frozenset[str] = frozenset({"time.perf_counter", "time.perf_counter_ns"})
 _RESTART_RE = re.compile(r"(?:^|_)n_?(inits?|restarts?)$", re.IGNORECASE)
 _KEY_PARAM_RE = re.compile(r"(?:sub)?keys|\w*_keys")  # matched with fullmatch
 _SPLIT = "jax.random.split"
@@ -161,7 +168,13 @@ class ReplicateLoopSensor(ast.NodeVisitor):
         """The flag for ``loop``: the name rule first, then S1-S3; None when not flagged."""
         name = _replicate_name(loop.iter, _REPLICATE_RE)
         if name is not None:
-            return None if name in self._replicate_flags else _Flag(name, False, False)
+            skip = (
+                name in self._replicate_flags
+                or _SPATIAL_RE.search(name) is not None
+                or _is_benchmark(loop, self.aliases)
+                or _is_chain(loop, self.aliases)
+            )
+            return None if skip else _Flag(name, False, False)
         flag = self._signal_flag(loop)
         if flag is None or flag.name in self._replicate_flags or flag.name in self._signal_flags:
             return None
@@ -226,6 +239,12 @@ class ReplicateLoopSensor(ast.NodeVisitor):
             and name in scope.params
             and _KEY_PARAM_RE.fullmatch(name) is not None
         )
+
+
+def _is_benchmark(loop: ast.For, aliases: dict[str, str]) -> bool:
+    """True when the body reads a stopwatch: batching would change what is being timed."""
+    heads = (resolve_dotted(n.func, aliases) for n in ast.walk(loop) if isinstance(n, ast.Call))
+    return any(h is not None and (h in _STOPWATCH or h.startswith("timeit.")) for h in heads)
 
 
 def _identifier_matches(expr: ast.expr, pattern: re.Pattern[str]) -> str | None:
@@ -528,6 +547,28 @@ def _carries_state(loop: ast.For, aliases: dict[str, str]) -> bool:
     reads = _IterationReads(aliases)
     reads.block(loop.body, _stored(loop.target))
     return bool(reads.early & reads.bound) or _chains_through_array(loop.body)
+
+
+def _is_chain(loop: ast.For, aliases: dict[str, str]) -> bool:
+    """True when an iteration computes from what an earlier one set, as in ``s = step(s)``.
+
+    Narrower than :func:`_carries_state`: collecting results (``res = np.append(res, stat(x))``,
+    ``best = max(best, r)``, ``count = count + 1``) leaves the iterations independent.
+    """
+    reads = _IterationReads(aliases)
+    reads.block(loop.body, _stored(loop.target))
+    carried = reads.early & reads.bound
+    for call in (n for stmt in loop.body for n in ast.walk(stmt) if isinstance(n, ast.Call)):
+        parts = _chain_parts(call.func)
+        if _is_trivial_callee(call.func) or (parts and parts[0] in _COLLECTING):
+            continue
+        # Only the operands themselves: ``f(g(s))`` is judged at ``g``.
+        operands = [*call.args, *(k.value for k in call.keywords)]
+        if ".at[" not in ast.unparse(call.func):  # ``res.at[b].set(v)`` only stores ``v``
+            operands.append(call.func)
+        if any(carried & _loaded(operand, aliases) for operand in operands):
+            return True
+    return _chains_through_array(loop.body)
 
 
 def _indexed_names(body: list[ast.stmt], index: str) -> list[str]:
