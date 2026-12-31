@@ -33,8 +33,10 @@ def parse_python_source(path: Path, source: str) -> ParsedPythonFile:
     """Parse ``source`` as Python for ``path`` (no disk read).
 
     On ``SyntaxError``, ``tree`` is ``None`` and ``source`` is preserved (same
-    contract as :func:`load_parsed_python_file` after a successful read).
+    contract as :func:`load_parsed_python_file` after a successful read). A leading
+    byte order mark is dropped, as Python itself does.
     """
+    source = source.removeprefix("\ufeff")
 
     try:
         tree = ast.parse(source, filename=str(path))

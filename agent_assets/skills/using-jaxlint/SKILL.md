@@ -45,6 +45,11 @@ jaxlint check --ignore JD,JM src/               # skip doc and math rules
 jaxlint check --select JL src/                  # performance rules only
 jaxlint check --jobs 4 src/                     # parallel workers (default: min(32, CPU count))
 jaxlint check --cache-dir .cache/ src/          # enable caching
+
+# CI: errors exit 1 by default; warnings only with --fail-on
+jaxlint check src/ --fail-on warning
+jaxlint check src/ --write-baseline jaxlint-baseline.json   # accept today's findings (ask the user first)
+jaxlint check src/ --baseline jaxlint-baseline.json --fail-on warning   # fail on new ones only
 ```
 
 **Skip checks you don't need:**
@@ -61,7 +66,7 @@ jaxlint check --no-perf file.py  # skip performance (AST) sensors only
 | **JL003** | ERROR | Python `for`/`while` traced inside `@jax.jit` or `@jax.grad`, except a short loop fixed in the source such as `range(3)` | Use `jax.lax.scan`, `fori_loop`, or move loop outside the kernel |
 | **JL004** | ERROR | `print`/`open`/file I/O inside a JAX kernel | Move I/O outside the JIT boundary or use callbacks |
 | **JL005** | WARNING, off by default | `.shape` or `jnp.shape` inside kernel (matters only for symbolic shapes) | Turn on with `strict-shapes = true` (error) or `JL005` in `select`; use shape arguments passed in |
-| **JL010** | WARNING | `jnp.float64` requested (comparing a dtype or choosing a precision is not flagged) — prefer f32/bf16 unless double precision is required | Change to `jnp.float32` or `jnp.bfloat16` |
+| **JL010** | WARNING | `jnp.float64` in a file that never refers to `jax_enable_x64`: with x64 off (the default) JAX gives float32 instead | If the precision is needed, turn x64 on or check the setting; if not, use `jnp.float32`. If x64 is turned on in another file, add `# jaxlint: ignore[JL010]` |
 | **JL012** | WARNING | Division in JIT kernel by a divisor with no guard against zero | If zero is possible, guard the divisor: `x + eps`, `jnp.maximum(x, eps)` or `jnp.where(ok, x, 1.0)`; the rule recognises these. If it cannot be zero, add `# jaxlint: ignore[JL012]` |
 | **JL024** | WARNING | One `jax.random` key drawn from twice in a scope (a draw or split of an already-consumed key), or drawn from on every pass of a loop, with no split or fold_in between | `key, sub = jax.random.split(key)` before each draw; deliberate reuse: `# jaxlint: ignore[JL024]` |
 | **JD001** | ERROR | Public function/class missing docstring | Add a docstring (no underscores in name → public) |
@@ -107,6 +112,8 @@ ignore = ["JL010", "JD003"]     # rules to ignore (can also use CLI --ignore JL0
 required-sections = ["Parameters", "Returns"]  # for JD002
 section-order = ["Summary", "Parameters", "Returns", "Raises"]  # for JD003
 docstring-style = "numpy"       # or "google", "sphinx"
+fail-on = "warning"             # lowest severity that exits 1 (default "error")
+baseline = "jaxlint-baseline.json"  # accepted findings, from --write-baseline
 cache-dir = ".jaxlint-cache"    # on-disk diagnostic cache (speeds up repeated runs)
 
 [tool.jaxlint.per-file-ignores]          # hyphens; globs are relative to this file's directory

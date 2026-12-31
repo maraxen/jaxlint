@@ -38,7 +38,12 @@ KNOWN_KEYS = (
     "severity-overrides",
     "sarif-rule-docs-base",
     "hook-block-on-error",
+    "fail-on",
+    "baseline",
 )
+
+# Values of ``fail-on``: the lowest severity that makes ``check`` and ``doc`` exit with code 1.
+FAIL_ON_CHOICES = ("error", "warning", "info", "never")
 
 
 @dataclass
@@ -57,6 +62,8 @@ class LintConfig:
     severity_overrides: dict[str, Severity] = field(default_factory=dict)
     sarif_rule_docs_base: str | None = None
     hook_block_on_error: bool = False
+    fail_on: str = "error"
+    baseline: Path | None = None  # accepted findings; read by the CLI only
     # Directory of the config file; per-file-ignores globs are relative to it.
     config_dir: Path | None = None
     # Problems in the config file that do not stop the run, such as an unknown key.
@@ -240,6 +247,7 @@ class _Reader:
 
     def __init__(self, raw: dict[str, Any], path: Path, section_label: str) -> None:
         self._raw = raw
+        self._dir = path.parent
         self._where = f"{path}: {section_label}"
 
     def _fail(self, key: str, expected: str, value: object) -> NoReturn:
@@ -262,6 +270,11 @@ class _Reader:
         if not isinstance(value, str):
             self._fail(key, "a string", value)
         return value
+
+    def path(self, key: str) -> Path | None:
+        """A path relative to the config file; ``None`` when unset or empty."""
+        value = self.text(key, "")
+        return (self._dir / value).resolve() if value else None
 
     def strings(self, key: str) -> tuple[str, ...]:
         return self._as_strings(key, self._raw.get(key, []))
@@ -348,11 +361,17 @@ def _lint_config_from_raw(raw: dict[str, Any], path: Path, *, section_label: str
         warnings=_unknown_key_warnings(raw, path, section_label=section_label),
     )
 
-    cache_dir = read.text("cache-dir", "")
-    if cache_dir:
-        p = Path(cache_dir)
-        cfg.cache_dir = p.resolve() if p.is_absolute() else (path.parent / p).resolve()
+    cfg.cache_dir = read.path("cache-dir")
+    cfg.baseline = read.path("baseline")
+    cfg.fail_on = read.text("fail-on", "error")
+    if cfg.fail_on not in FAIL_ON_CHOICES:
+        msg = f"{path}: {section_label} fail-on must be {fail_on_expected()}, got {cfg.fail_on!r}"
+        raise ValueError(msg)
     return cfg
+
+
+def fail_on_expected() -> str:
+    return ", ".join(FAIL_ON_CHOICES[:-1]) + f" or {FAIL_ON_CHOICES[-1]}"
 
 
 def _parse_tool_jaxlint(path: Path) -> LintConfig:
@@ -469,6 +488,8 @@ required-sections = ["Parameters", "Returns"]
 rubric-threshold = 0.75
 
 # cache-dir = ".jaxlint-cache"   # optional; resolved relative to the config file directory
+# fail-on = "warning"           # exit 1 on warnings too; default "error"
+# baseline = "jaxlint-baseline.json"   # accepted findings, from: jaxlint check --write-baseline FILE
 # hook-block-on-error = false   # jaxlint-hook: block the agent's edit on a NEW error-severity finding
 
 # Per-rule severity (after sensors); overrides strict-shapes / default rule severity.

@@ -42,6 +42,8 @@ Parsed keys live in `LintConfig` (`jaxlint.core.config`). TOML keys use **kebab-
 | `severity-overrides` | table | `{}` | Map rule-id **patterns** → `error`, `warning`, or `info`. Applied **after** sensors (including **`strict-shapes`** for JL005) and **after** `select` / `ignore` / `per-file-ignores`. Pattern matching uses the same rules as `select` / `ignore` (`pattern_matches`). Keys must match at least one known rule id (unknown keys are rejected at parse time). Invalid severity strings are rejected at parse time. |
 | `sarif-rule-docs-base` | string (URL) | *(unset)* | When set, **`--format sarif`** includes a **`helpUri`** on each **`tool.driver.rules`** entry: the base URL (trailing `/` optional) plus **`/`** and the **`rule_id`**. Must be **`https://`**; empty strings and non-HTTPS URLs are rejected at parse time. |
 | `hook-block-on-error` | bool | `false` | `jaxlint-hook` only: block the edit on a new error-severity finding. |
+| `fail-on` | string | `"error"` | Lowest severity that makes `check` and `doc` exit with code 1: `error`, `warning`, `info` or `never`. **`--fail-on`** overrides it. |
+| `baseline` | string (path) | *(unset)* | File of accepted findings that `check` and `doc` leave out, relative to the config file. **`--baseline`** overrides it. See [Fail CI on new findings only](cli.md#fail-ci-on-new-findings-only). |
 | `per-file-ignores` | table | `{}` | Map of **glob patterns** → rule patterns to disable for matching paths. |
 
 ### `select`, `ignore`, and `per-file-ignores` patterns

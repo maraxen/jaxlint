@@ -24,8 +24,36 @@ Run the JAX rules (AST) and, when asked for, the docstring section and MathJax r
 | `--ignore` | Comma-separated prefixes to ignore; overrides config `ignore`. |
 | `--jobs`, `-j` | Number of parallel workers over **files** (thread pool). Default: `min(32, usable CPU count)` (`os.process_cpu_count()` on Python 3.13+, else `os.cpu_count()`). Use **`-j 1`** for a fully serial run (no pool). |
 | `--cache-dir` | Optional directory for an **on-disk cache** of per-file diagnostics (JSON). Speeds up repeated `check` runs when sources are unchanged. Overrides the config file’s **`cache-dir`** when passed (see [configuration](configuration.md)). Invalid or corrupt cache entries are ignored (fail-open). |
+| `--fail-on` | Lowest severity that makes the command exit with `1`: `error` (default), `warning`, `info`, or `never`. Overrides config `fail-on`. |
+| `--baseline FILE` | Hide the findings recorded in `FILE` and report only the others. Overrides config `baseline`. |
+| `--write-baseline FILE` | Record all current findings in `FILE`, print none, and exit `0`. |
 
-**Exit code:** `1` if any diagnostic has severity `error`; otherwise `0`. Invalid `--format` exits **`2`** (same as `jaxlint hlo` when the HLO extra is missing).
+**Exit code:** `1` if any reported finding is at or above `--fail-on` (by default, any `error`); otherwise `0`. An invalid option, setting or baseline file exits **`2`**.
+
+### Fail CI on new findings only
+
+Record the findings you have today, commit the file, and let CI fail on anything else:
+
+```bash
+jaxlint check src --write-baseline jaxlint-baseline.json   # once; commit the file
+jaxlint check src --baseline jaxlint-baseline.json --fail-on warning   # in CI
+```
+
+Or put both in the config, so that a plain `jaxlint check src` does the same:
+
+```toml
+[tool.jaxlint]
+baseline = "jaxlint-baseline.json"
+fail-on = "warning"
+```
+
+- **What counts as the same finding:** the same rule in the same file and function (or class), on a statement with the same text. Line numbers, comments and blank lines do not matter, so moving code up or down brings nothing back. Editing the statement, renaming the function or file, or adding a second identical statement does. For a loop or a function only its header counts, so an accepted loop stays accepted when its body changes.
+- **Counts on stderr:** how many findings were hidden, and how many recorded ones no longer occur in the files you checked. Run `--write-baseline` again to drop those.
+- **Record with the paths and options CI uses:** the file is replaced as a whole. Recording ignores the `baseline` setting. A file that is not a baseline is never overwritten.
+- **Give `check` and `doc` separate files,** or use `check --doc` for both: recording with one drops what the other recorded.
+- **A file with a syntax error has no findings,** with or without a baseline, so let CI compile or test the code as well.
+- **Paths** are stored relative to the baseline file, so it works from any directory and on any machine.
+- Inline `# jaxlint: ignore` comments apply first. The editor, the MCP tool and the edit hook do not read the baseline.
 
 ## `jaxlint doc`
 
@@ -37,8 +65,9 @@ Docstring sections + MathJax only (no AST performance sensors).
 | `--format`, `-f` | `text`, `compact`, `json`, `github`, **`sarif`**, or **`rich`**. Same semantics as `check`. |
 | `--config` | As in `check` (directory walk or explicit config file). |
 | `--select`, `--ignore` | As in `check`. |
+| `--fail-on`, `--baseline`, `--write-baseline` | As in `check`. |
 
-**Exit code:** `1` if any `error`; else `0`. Invalid `--format` exits **`2`**.
+**Exit code:** as in `check`.
 
 ## `jaxlint score`
 

@@ -18,7 +18,7 @@ RULES: list[tuple[str, Severity, str]] = [
         Severity.WARNING,
         "`.shape` / `jnp.shape` inside a JAX kernel — can break shape polymorphism (off by default; strict-shapes = true or select JL005).",
     ),
-    ("JL010", Severity.WARNING, "`jnp.float64` — prefer f32/bf16 unless double precision is required."),
+    ("JL010", Severity.WARNING, "`jnp.float64` gives float32 unless x64 is on, and the file never refers to `jax_enable_x64`."),
     ("JL011", Severity.WARNING, "`ShardingSpec` — prefer NamedSharding + Mesh."),
     ("JL012", Severity.WARNING, "Division `/` in JIT kernel — consider safe reciprocal if divisor may be zero."),
     ("JL020", Severity.INFO, "Host loop calls a jitted fn or jnp op per element and collects results (batch with jax.vmap)."),
