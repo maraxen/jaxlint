@@ -47,7 +47,7 @@ baseline = "jaxlint-baseline.json"
 fail-on = "warning"
 ```
 
-- **What counts as the same finding:** the same rule in the same file and function (or class), on a statement with the same text. Line numbers do not matter, so moving code up or down brings nothing back. Editing the statement, renaming the function or file, or adding a second identical statement does. For a loop or a function only its header counts, so an accepted loop stays accepted when its body changes.
+- **What counts as the same finding:** the same rule in the same file and function (or class), on a statement with the same text. Line numbers, comments and blank lines do not matter, so moving code up or down brings nothing back. Editing the statement, renaming the function or file, or adding a second identical statement does. For a loop or a function only its header counts, so an accepted loop stays accepted when its body changes.
 - **Counts on stderr:** how many findings were hidden, and how many recorded ones no longer occur in the files you checked. Run `--write-baseline` again to drop those.
 - **Record with the paths and options CI uses:** the file is replaced as a whole. Recording ignores the `baseline` setting. A file that is not a baseline is never overwritten.
 - **Give `check` and `doc` separate files,** or use `check --doc` for both: recording with one drops what the other recorded.

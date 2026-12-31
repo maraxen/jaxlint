@@ -300,7 +300,7 @@ def score_cmd(
     failed = False
     for py in resolve_paths(paths):
         try:
-            tree = ast.parse(py.read_text(encoding="utf-8"))
+            tree = ast.parse(py.read_text(encoding="utf-8-sig"))
         except SyntaxError:
             typer.echo(f"{py}: syntax error")
             failed = True

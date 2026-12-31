@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import io
 import json
 import os
-import sys
+import tokenize
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -20,16 +21,16 @@ from pathlib import Path
 from typing import Any
 
 from jaxlint.core.diagnostic import Diagnostic
-from jaxlint.core.parse_context import ParsedPythonFile, parse_python_source
+from jaxlint.core.parse_context import ParsedPythonFile, load_parsed_python_file
 
 FORMAT_VERSION = 1
 
-# Path relative to the baseline file, rule id, enclosing scope, text (see ``_Source.describe``).
+# Path relative to the baseline file, rule id, enclosing scope, text (see ``_Source``).
 _Key = tuple[str, str, str, str]
 
 _FIELDS = ("path", "rule", "scope", "line")
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-_BLOCKS = (ast.stmt, ast.excepthandler, ast.match_case)
+_LAYOUT = (tokenize.NL, tokenize.INDENT, tokenize.DEDENT)
 
 
 @dataclass(frozen=True)
@@ -86,8 +87,8 @@ def apply_baseline(
     files = {_relative(path, file): path for path in checked}
 
     @cache
-    def parses(path: Path) -> bool:  # no findings are reported for a file with a syntax error
-        return parse_python_source(path, _text(path)).tree is not None
+    def parses(path: Path) -> bool:  # an unreadable or broken file has no findings to compare
+        return load_parsed_python_file(path).tree is not None
 
     stale = sum(
         count
@@ -102,14 +103,10 @@ def _keys(file: Path, diagnostics: Iterable[Diagnostic]) -> list[_Key]:
     keys: list[_Key] = []
     for d in diagnostics:
         if d.path not in sources:
-            sources[d.path] = _Source(parse_python_source(d.path, _text(d.path)))
-        scope, text = sources[d.path].describe(d.line)
-        keys.append((_relative(d.path, file), d.rule_id, scope, text))
+            sources[d.path] = _Source(load_parsed_python_file(d.path))
+        source = sources[d.path]
+        keys.append((_relative(d.path, file), d.rule_id, source.scope(d.line), source.text(d.line)))
     return keys
-
-
-def _text(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
 
 
 class _Source:
@@ -118,50 +115,55 @@ class _Source:
     def __init__(self, parsed: ParsedPythonFile) -> None:
         # Not ``splitlines``: it also splits on form feeds, which Python's line numbers do not.
         self._lines = parsed.source.split("\n")
-        self._tree = parsed.tree
+        self._logical: dict[int, range] = {}  # the logical line that each line is part of
+        self._scopes = sorted(
+            (
+                min([node.lineno, *(d.lineno for d in node.decorator_list)]),
+                node.end_lineno or 0,
+                node.name,
+            )
+            for node in (ast.walk(parsed.tree) if parsed.tree is not None else ())
+            if isinstance(node, _SCOPES)
+        )
+        try:
+            self._tokenize(parsed.source)
+        except (tokenize.TokenError, SyntaxError):
+            pass  # not seen for code that parses; what is missing counts line by line
 
-    def describe(self, line: int) -> tuple[str, str]:
-        """The enclosing ``Class.function``, and the text at ``line``.
+    def _tokenize(self, source: str) -> None:
+        """Find the logical lines and cut the comments off."""
+        first = None
+        comments: list[tuple[int, int]] = []
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            if token.type == tokenize.COMMENT:
+                comments.append(token.start)
+            elif token.type == tokenize.NEWLINE:
+                lines = range(first or token.start[0], token.start[0] + 1)
+                self._logical.update(dict.fromkeys(lines, lines))
+                first = None
+            elif token.type not in _LAYOUT and first is None:
+                first = token.start[0]
+        for line, column in comments:
+            self._lines[line - 1] = self._lines[line - 1][:column]
 
-        A statement on several lines adds a digest of all of them: a docstring finding is
-        reported on the opening quotes, which are the same everywhere. Of a statement with a
-        body, such as a loop or a function, only the header counts.
+    def scope(self, line: int) -> str:
+        """``Class.function`` around ``line``, decorators included."""
+        return ".".join(name for start, end, name in self._scopes if start <= line <= end)
+
+    def text(self, line: int) -> str:
+        """The code on ``line``, plus a digest of its logical line when that has several lines.
+
+        The digest matters for docstrings, which are reported on their opening quotes, and for
+        a change further down in a long expression. A loop or function counts by its header.
         """
-        names: list[str] = []
-        first, last = line, line
-        body: list[ast.AST] = [self._tree] if self._tree is not None else []
-        while body:
-            found = None
-            for node in body:
-                start, end = _span(node)
-                if start <= line <= end:
-                    found = node
-                    break
-            if found is None:
-                break
-            inner = [n for n in ast.iter_child_nodes(found) if isinstance(n, _BLOCKS)]
-            if isinstance(found, ast.stmt):
-                first, end = _span(found)
-                last = min([end, *(_span(n)[0] - 1 for n in inner)])
-                if isinstance(found, _SCOPES):
-                    names.append(found.name)
-            body = list(inner)
-        text = self._lines[line - 1].strip() if 0 < line <= len(self._lines) else ""
-        if last > first:
-            whole = "\n".join(part.strip() for part in self._lines[first - 1 : last])
-            text += f" #{hashlib.sha256(whole.encode()).hexdigest()[:12]}"
-        return ".".join(names), text
-
-
-def _span(node: ast.AST) -> tuple[int, int]:
-    """First and last line, decorators included."""
-    if isinstance(node, ast.Module):
-        return 0, sys.maxsize
-    if isinstance(node, (ast.stmt, ast.excepthandler)):
-        decorators = node.decorator_list if isinstance(node, _SCOPES) else []
-        return min([node.lineno, *(d.lineno for d in decorators)]), node.end_lineno or node.lineno
-    inner = [_span(n) for n in ast.iter_child_nodes(node) if isinstance(n, ast.stmt)]  # ``case``
-    return min(a for a, _ in inner), max(b for _, b in inner)
+        if not 0 < line <= len(self._lines):
+            return ""
+        text = self._lines[line - 1].strip()
+        logical = self._logical.get(line, range(line, line + 1))
+        if len(logical) > 1:
+            code = "".join("".join(self._lines[n - 1].split()) for n in logical)
+            text += f" #{hashlib.sha256(code.encode()).hexdigest()[:12]}"
+        return text
 
 
 def _relative(path: Path, file: Path) -> str:

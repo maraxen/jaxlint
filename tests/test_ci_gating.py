@@ -155,6 +155,58 @@ def test_an_edited_statement_is_new(project: Path, before: str, after: str) -> N
     assert run(*GATE)[0] == 1
 
 
+D = "    y = x / d\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("    if x / d:\n        pass\n", "    if x / d:  # why\n        # why\n\n        pass\n"),
+        ("    with x / d:\n        pass\n", "    with x / d:\n\n        pass\n"),
+        (D, "    # why\n    y = x / d  # why\n"),
+        (
+            "    y = (\n        x\n        / d\n    )\n",
+            "    y = (  # a\n        x\n        # b\n\n        / d  # c\n    )\n",
+        ),
+        ("    s = '# not a comment'; y = x / d\n", "    s = '# not a comment'; y = x / d  # why\n"),
+        ("    y = x \\\n        / d\n", "    z = 1\n    y = x \\\n        / d\n"),
+    ],
+)
+def test_comments_and_blank_lines_do_not_matter(project: Path, before: str, after: str) -> None:
+    (project / "src/a.py").write_text(_source(before))
+    assert "recorded 1" in run("check", "src", "--write-baseline", "base.json")[2]
+    (project / "src/a.py").write_text(_source(after))
+    assert run(*GATE)[:2] == (0, [])
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "    if (x /\n        d): pass\n",
+        "    match x:\n        case 1:\n            pass\n        case _ if (x /\n            d):\n"
+        "            pass\n",
+        "    try:\n        pass\n    except (x /\n        d):\n        pass\n",
+        "    a = 1; y = (x /\n        d)\n",
+        "    y = x \\\n        / 2 / d\n",
+        "    s = f'''{x}\n    {x / d}'''\n",
+    ],
+)
+def test_a_change_on_a_later_line_is_new(project: Path, source: str) -> None:
+    (project / "src/a.py").write_text(_source(source))
+    assert "recorded 1" in run("check", "src", "--write-baseline", "base.json")[2]
+    assert run(*GATE)[:2] == (0, [])
+    changed = source.replace("d)", "x)").replace("/ d", "/ x")
+    assert changed != source
+    (project / "src/a.py").write_text(_source(changed))
+    assert run(*GATE)[:2] == (1, ["JL012"])
+
+
+def test_recorded_path_that_became_a_folder(accepted: Path) -> None:
+    (accepted / "src/a.py").unlink()
+    (accepted / "src/a.py").mkdir()
+    assert run(*GATE)[:2] == (0, [])
+
+
 def test_loop_body_is_not_part_of_a_loop_finding(project: Path) -> None:
     (project / "src/a.py").write_text(INFO_SOURCE)
     run("check", "src", "--write-baseline", "base.json")
@@ -336,7 +388,7 @@ def test_config_defaults(project: Path) -> None:
     [
         ('jax.config.update("jax_enable_x64", True)', False),
         ("wide = jax.config.jax_enable_x64", False),
-        ("from jax.experimental import enable_x64", False),
+        ("from jax.experimental import enable_x64 as wide", False),
         ('os.environ["JAX_ENABLE_X64"] = "1"', False),
         ('ENV = ["JAX_ENABLE_X64=1"]', False),
         ('jax.config.update("jax_enable_x64", x64)', False),
@@ -350,6 +402,9 @@ def test_config_defaults(project: Path) -> None:
         ('os.environ.setdefault("JAX_ENABLE_X64", "0")', True),
         ('ENV = ["JAX_ENABLE_X64=false"]', True),
         ("with jax.experimental.enable_x64(False):\n    pass", True),
+        ("from jax.experimental import enable_x64\nwith enable_x64(False):\n    pass", True),
+        ("from jax.experimental import enable_x64\nwith enable_x64(True):\n    pass", False),
+        ('os.environ["JAX_ENABLE_X64"] = "off"', True),
         ("# needs jax_enable_x64", True),
         ('"""Needs jax_enable_x64."""', True),
         ('log("set jax_enable_x64 first")', True),

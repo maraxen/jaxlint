@@ -95,7 +95,7 @@ def doc_diagnostics_for_file(
     mathjax: bool = True,
 ) -> list[Diagnostic]:
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
         tree = ast.parse(text, filename=str(path))
     except (OSError, SyntaxError):
         return []

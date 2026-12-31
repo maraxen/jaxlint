@@ -10,7 +10,7 @@ from jaxlint.core.sensors._nonzero import NonzeroChecker
 
 # Calls that set the value; ``getattr(config, name, False)`` and ``environ.get`` only read it.
 _SETTERS = ("update", "setdefault", "setenv", "putenv", "enable_x64")
-_OFF = ("false", "0", "", "none")
+_OFF = ("false", "0", "", "none", "off", "no", "f", "n")
 
 
 def best_practices_diagnostics(tree: ast.Module, path: Path) -> list[Diagnostic]:
@@ -82,7 +82,7 @@ def _handles_x64(tree: ast.Module) -> bool:
             text = node.id
         elif isinstance(node, ast.Attribute):
             text = node.attr
-        elif isinstance(node, ast.alias):
+        elif isinstance(node, ast.alias) and node.asname:  # its uses have another name
             text = node.name.rpartition(".")[2]
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             text = node.value.partition("=")[0]
