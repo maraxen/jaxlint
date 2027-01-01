@@ -38,6 +38,7 @@ y = x / 2  # jaxlint: ignore[JL012]
 z = x / 3  # jaxlint: ignore            (bare: all rules on this line)
 ```
 
+- `# noqa: JL012` works too, alone or in a list (`# noqa: E501, JL012`). A bare `# noqa` does not silence jaxlint.
 - Rule IDs are case-sensitive; whitespace inside the brackets is ignored.
 - Only the reported line is affected. A comment on the `def` line does not silence a loop on a later line.
 - Unknown IDs are ignored silently.
@@ -48,13 +49,13 @@ z = x / 3  # jaxlint: ignore            (bare: all rules on this line)
 
 | ID | Description |
 |----|-------------|
-| JL001 | Scatter+gather anti-pattern: `.at[].set()` on an existing array (a name or attribute such as `self.h`, not a call like `jnp.empty(n)` or a subscripted base), then an immediate subscript read of the result in the next statement (for a compound statement, its header) or the same expression. |
-| JL003 | Python `for`/`while` traced inside JAX transforms without `scan`/structured loops. A `for` over at most 16 items fixed in the source (`range(3)`, a literal tuple or list, `enumerate` or `zip` of those) is not flagged; it unrolls at trace time. Each loop is judged alone, so nested short loops can still unroll to many steps. |
+| JL001 | Scatter+gather anti-pattern: `.at[].set()` on an existing array (a name or attribute such as `self.h`, not a call like `jnp.empty(n)` or a subscripted base), then an immediate subscript read of the result in the next statement (for a compound statement, its header) or the same expression. An index that only adds axes (`[None]`, `[..., None]`) is not a read. |
+| JL003 | Python `for`/`while` traced inside JAX transforms without `scan`/structured loops. A `for` over at most 16 items fixed in the source (`range(3)`, a literal tuple or list, `enumerate` or `zip` of those) is not flagged; it unrolls at trace time. Neither is a `range` over an array's number of axes (`range(x.ndim)`, `range(len(x.shape) - 1)`). Each loop is judged alone, so nested short loops can still unroll to many steps. |
 | JL004 | Side effects (`print`, `open`, …) referenced inside kernels. |
 | JL005 | Shape introspection (`x.shape`, `jnp.shape`) can break shape polymorphism. Off by default, because under `jit` a shape is static and reading it is normal; turn it on for code exported with symbolic shapes. |
 | JL010 | JAX turns `jnp.float64` into `float32` unless `jax_enable_x64` is on, with only a warning at run time, so code that needs the precision does not get it. A file whose code refers to that setting is skipped, unless it only turns it off with a literal such as `False` or `"0"`; a comment or docstring does not count, and x64 turned on in another file is not seen. With x64 on, `float64` doubles memory and slows many GPU kernels. Comparing a dtype (`dtype == jnp.float64`) and choosing one (`jnp.float64 if x64 else jnp.float32`) are not flagged. |
 | JL011 | `ShardingSpec` is legacy; prefer `NamedSharding` with an explicit mesh. |
-| JL012 | Division by zero gives `inf` or NaN. Not flagged when the divisor is a nonzero constant or is guarded: `x + eps` (a positive constant, or a name such as `eps`), its square root, `jnp.maximum(x, 1.0)`, `jnp.clip(x, 1e-6)`, or `jnp.where(ok, x, 1.0)`. A name is followed to its assignments. Division by a plain variable is flagged, because nothing in the source rules out zero. |
+| JL012 | Division by zero gives `inf` or NaN. Not flagged when the divisor is a nonzero constant or is guarded: `x + eps` (a positive constant, or a name such as `eps`), its square root, `jnp.maximum(x, 1.0)`, `jnp.clip(x, 1e-6)`, or `jnp.where(ok, x, 1.0)`. A name is followed to its assignments. Nor is division by a size (`x.shape[0]`, `x.size`, `len(x)`, or a name unpacked from `x.shape`), or `jnp.ones(n) / n` (also `full` and `eye`). Any `.size` or `len()` is trusted, so check the empty case yourself. Division by a plain variable is flagged, because nothing in the source rules out zero. |
 | JL020 | Host loop dispatches a jitted function or `jnp` op per element and collects results; batch with `jax.vmap`. Local jit names only; loops with carries or timing calls are exempt. |
 | JL023 | Each iteration of a host-side loop blocks on a device-to-host transfer. Keep values on device and transfer once after the loop. Benchmark loops that time with `time.perf_counter` / `timeit` are skipped, and so are shapes and dtypes (`jnp.shape(x)`). |
 | JL022 | A jit-family wrap (`jax.jit`, `eqx.filter_jit`, ...) of a callable created per iteration (lambda, `partial`, nested `def`) retraces every iteration. Fires only when the callable depends on nothing loop-varying. |

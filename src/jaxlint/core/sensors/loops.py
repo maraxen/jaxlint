@@ -1,7 +1,8 @@
 """JL003 loops in JAX kernels.
 
 A ``for`` over a short iterable written out in the source (``range(3)``, a literal tuple or list,
-``enumerate`` or ``zip`` of those) is not flagged: it unrolls to a few steps at trace time.
+``enumerate`` or ``zip`` of those) is not flagged: it unrolls to a few steps at trace time. Neither
+is a ``range`` over an array's number of axes.
 """
 
 from __future__ import annotations
@@ -48,9 +49,41 @@ def _fixed_length(node: ast.expr) -> int | None:
     return None
 
 
+def _is_small(node: ast.expr) -> bool:
+    value = _constant_int(node)
+    return value is not None and abs(value) <= _MAX_UNROLL
+
+
+def _is_over_rank(node: ast.expr) -> bool:
+    """True for ``range(x.ndim)`` or ``range(1, len(x.shape) - 1)``: at most one step per axis."""
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+        return False
+    if node.func.id != "range" or node.keywords or not 1 <= len(node.args) <= 2:
+        return False
+
+    def is_rank(arg: ast.expr) -> bool:
+        if isinstance(arg, ast.BinOp) and isinstance(arg.op, (ast.Add, ast.Sub)):
+            return is_rank(arg.left) and _is_small(arg.right)
+        if isinstance(arg, ast.Attribute):
+            return arg.attr == "ndim"
+        return (
+            isinstance(arg, ast.Call)
+            and isinstance(arg.func, ast.Name)
+            and arg.func.id == "len"
+            and len(arg.args) == 1
+            and isinstance(arg.args[0], ast.Attribute)
+            and arg.args[0].attr == "shape"
+        )
+
+    *start, stop = node.args
+    return is_rank(stop) and all(map(_is_small, start))
+
+
 def _is_short_fixed_loop(node: ast.For | ast.While) -> bool:
     if isinstance(node, ast.While):
         return False
+    if _is_over_rank(node.iter):
+        return True
     length = _fixed_length(node.iter)
     return length is not None and length <= _MAX_UNROLL
 

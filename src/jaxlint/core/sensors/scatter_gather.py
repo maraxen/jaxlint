@@ -43,6 +43,24 @@ def _is_existing_array_ref(node: ast.expr) -> bool:
     return isinstance(node, ast.Name)
 
 
+def _keeps_everything(index: ast.expr) -> bool:
+    """True for ``[None]``, ``[None, :]`` and ``[..., None]``: they add axes and select nothing."""
+
+    def whole(part: ast.expr) -> bool:
+        if isinstance(part, ast.Slice):
+            return part.lower is None and part.upper is None and part.step is None
+        return isinstance(part, ast.Constant) and (part.value is None or part.value is Ellipsis)
+
+    return all(map(whole, index.elts if isinstance(index, ast.Tuple) else [index]))
+
+
+def _behind_new_axes(node: ast.expr) -> ast.expr:
+    """``y`` for ``y[None]`` and ``y[...][None]``: a later subscript still reads ``y``."""
+    while isinstance(node, ast.Subscript) and _keeps_everything(node.slice):
+        node = node.value
+    return node
+
+
 class ScatterGatherVisitor(ast.NodeVisitor):
     def __init__(self, path: Path):
         self.path = path
@@ -85,13 +103,11 @@ class ScatterGatherVisitor(ast.NodeVisitor):
             return None
         nxt = parent_body[idx + 1]
         for child in (n for root in _read_roots(nxt) for n in ast.walk(root)):
-            if (
-                isinstance(child, ast.Subscript)
-                and isinstance(child.ctx, ast.Load)
-                and isinstance(child.value, ast.Name)
-                and child.value.id in names
-            ):
-                return child.value.id
+            if not isinstance(child, ast.Subscript) or _keeps_everything(child.slice):
+                continue
+            read = _behind_new_axes(child.value)
+            if isinstance(child.ctx, ast.Load) and isinstance(read, ast.Name) and read.id in names:
+                return read.id
         return None
 
     def visit_Module(self, node: ast.Module) -> None:
@@ -141,8 +157,8 @@ class ScatterGatherVisitor(ast.NodeVisitor):
 
     def visit_Subscript(self, node: ast.Subscript) -> None:
         # Same-expression form: BASE.at[i].set(v)[j] reads the scattered array directly.
-        if isinstance(node.ctx, ast.Load):
-            base = self._at_set_base(node.value)
+        if isinstance(node.ctx, ast.Load) and not _keeps_everything(node.slice):
+            base = self._at_set_base(_behind_new_axes(node.value))
             if base is not None:
                 msg = (
                     f"`.at[].set()` on '{base}' immediately consumed via a subscript "

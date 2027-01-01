@@ -2,6 +2,15 @@
 
 Notable changes to jaxlint are listed here. Versions match the `version` field in [`pyproject.toml`](https://github.com/maraxen/jaxlint/blob/main/pyproject.toml) at release time.
 
+## 0.7.1
+
+**Fewer false alarms.** Found by running jaxlint on 39 JAX projects.
+
+- **`# noqa: JL012`** now silences a finding, like `# jaxlint: ignore[JL012]`. A bare `# noqa` still does not.
+- **JL001** no longer treats `x.at[i].set(v)[None]` as a read: the index only adds an axis.
+- **JL003** no longer flags `for _ in range(len(x.shape) - 1)` or `range(x.ndim)`.
+- **JL012** no longer flags division by a size (`x.shape[0]`, `len(x)`, a name unpacked from `x.shape`) or `jnp.ones(n) / n`.
+
 ## 0.7.0
 
 **CI can now fail on warnings, and on new findings only.** Defaults are unchanged: `check` and `doc` still exit with code 1 for errors only.

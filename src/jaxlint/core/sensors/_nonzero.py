@@ -104,6 +104,8 @@ class NonzeroChecker:
             return number != 0
         if depth >= _MAX_DEPTH:
             return False
+        if self._is_size(node):
+            return True
         if isinstance(node, ast.UnaryOp):
             return isinstance(node.op, (ast.USub, ast.UAdd)) and self._nonzero(node.operand, depth + 1)
         if isinstance(node, ast.BinOp):
@@ -120,6 +122,22 @@ class NonzeroChecker:
             return True
         return self._positive(node, depth + 1)
 
+    def _is_size(self, node: ast.expr) -> bool:
+        """``x.shape[0]``, ``x.size``, ``len(x)``, or a name that is only ever one of those.
+
+        A size is zero only for an empty array, and it is known when the function is traced.
+        """
+        if _reads_size(node):
+            return True
+        if not isinstance(node, ast.Name):
+            return False
+        reaching = self._reaching(node)
+        return bool(reaching) and all(
+            not isinstance(b.node, ast.AugAssign)  # ``n -= m`` is no longer a size
+            and ((b.value is not None and _reads_size(b.value)) or _unpacks_shape(b.node))
+            for b in reaching
+        )
+
     def _guarding_call(self, call: ast.Call, depth: int) -> bool:
         name, args = _last_name(call.func), call.args
         full = resolve_dotted(call.func, self._aliases) or ""
@@ -133,7 +151,10 @@ class NonzeroChecker:
             return any(self._positive(a, depth + 1) for a in [*args[first : first + 1], *named])
         if name == "where" and len(args) == 3:
             arms = args[1:]
-            return any(self._nonzero(a, depth + 1) for a in arms) and not any(
+            # A size alone is no guard: ``where(k > 0, x.shape[0], k)`` can still be zero.
+            return any(
+                self._nonzero(a, depth + 1) and not self._is_size(a) for a in arms
+            ) and not any(
                 self._zero(a, depth + 1) for a in arms
             )
         if name == "astype" and isinstance(call.func, ast.Attribute):
@@ -250,6 +271,33 @@ class NonzeroChecker:
                 found.sort(key=lambda b: b.pos)
             self._bindings[id(scope)] = table
         return self._bindings[id(scope)]
+
+
+def _is_shape(node: ast.expr) -> bool:
+    """``x.shape`` or a slice of it."""
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+        node = node.value
+    return isinstance(node, ast.Attribute) and node.attr == "shape"
+
+
+def _reads_size(node: ast.expr) -> bool:
+    if isinstance(node, ast.Call):
+        name = _last_name(node.func)
+        if name == "len":  # a comprehension can filter everything out
+            return len(node.args) == 1 and not isinstance(node.args[0], _COMPREHENSIONS)
+        return name in ("float", "int") and len(node.args) == 1 and _reads_size(node.args[0])
+    if isinstance(node, ast.Attribute):
+        return node.attr == "size"
+    return isinstance(node, ast.Subscript) and not isinstance(node.slice, ast.Slice) and (
+        _is_shape(node.value)
+    )
+
+
+def _unpacks_shape(node: ast.AST) -> bool:
+    """True for a name stored by ``n, q = x.shape``."""
+    target = _parent(node)
+    assign = _parent(target) if isinstance(target, (ast.Tuple, ast.List)) else None
+    return isinstance(assign, ast.Assign) and _is_shape(assign.value)
 
 
 def _number(node: ast.expr) -> int | float | None:

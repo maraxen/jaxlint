@@ -59,7 +59,7 @@ class BestPracticesSensor(ast.NodeVisitor):
 
     def visit_BinOp(self, node: ast.BinOp) -> None:
         if isinstance(node.op, ast.Div) and _is_inside_kernel(node):
-            if not self._nonzero.is_guarded(node.right):
+            if not (self._nonzero.is_guarded(node.right) or _fills_divisor(node)):
                 self.diagnostics.append(
                     Diagnostic(
                         "JL012",
@@ -70,6 +70,17 @@ class BestPracticesSensor(ast.NodeVisitor):
                     )
                 )
         self.generic_visit(node)
+
+
+def _fills_divisor(node: ast.BinOp) -> bool:
+    """True for ``jnp.ones(n) / n``: with ``n`` zero there is nothing to divide."""
+    left = node.left
+    return (
+        isinstance(left, ast.Call)
+        and _called_name(left) in ("ones", "full", "eye")
+        and bool(left.args)
+        and ast.unparse(left.args[0]) == ast.unparse(node.right)
+    )
 
 
 def _handles_x64(tree: ast.Module) -> bool:
