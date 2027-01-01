@@ -10,14 +10,16 @@ loops, where a sync is intentional, and are skipped.
 Two transfers cannot move out of their loop and are not reported: one whose value the loop needs
 on the host, and a chunk written out to bound device memory (stored into a slice, or appended in a
 ``range(start, stop, step)`` loop). The loop needs a value that decides a ``while``, or an ``if``
-that leaves the loop or changes a name the loop reads, or whose ``int`` indexes, bounds a
-``range`` or seeds ``random.Random``. Elements read from an array that the loop does not change
+that leaves the loop or picks a value it goes on to use, or whose ``int`` indexes, bounds a
+``range`` or seeds ``random.Random``. Only the innermost loop counts, and the value has to be the
+transfer's own result, not something computed from it by another call. Elements read from an array that the loop does not change
 are still reported: the whole array can be transferred once.
 """
 
 from __future__ import annotations
 
 import ast
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -110,99 +112,159 @@ def _scope_walk(stmts: list[ast.stmt]) -> Iterator[ast.AST]:
                 stack.append(child)
 
 
-def _deciding_tests(loop: ast.AST) -> list[ast.expr]:
-    """Tests in ``loop`` that decide how it goes on: they end it or change what it reads."""
-    read = {n.id for n in ast.walk(loop) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
-    out: list[ast.expr] = []
-    for node in ast.walk(loop):
-        if isinstance(node, (ast.While, ast.Assert)):
-            out.append(node.test)
-        elif isinstance(node, ast.If):
-            inside = [n for s in [*node.body, *node.orelse] for n in ast.walk(s)]
-            if any(
-                isinstance(n, (ast.Break, ast.Return, ast.Raise))
-                or (isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and n.id in read)
-                for n in inside
-            ):
-                out.append(node.test)
-    return out
-
-
-def _reads_an_element(call: ast.Call, parents: dict[int, ast.AST], loop: ast.AST) -> bool:
-    """True for ``float(edges[i])`` where the innermost loop around it leaves ``edges`` alone."""
-    node: ast.AST = call
-    while not isinstance(node, _LOOPS) and id(node) in parents:
-        node = parents[id(node)]
-    inner = node if isinstance(node, _LOOPS) else loop
-    stored = {
-        n.id for n in ast.walk(inner) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
-    }
-    return any(
-        isinstance(a, ast.Subscript) and isinstance(a.value, ast.Name) and a.value.id not in stored
-        for a in call.args
-    )
-
-
-def _statement_of(node: ast.AST, parents: dict[int, ast.AST]) -> ast.AST:
-    while not isinstance(node, ast.stmt) and id(node) in parents:
-        node = parents[id(node)]
-    return node
-
-
 def _targets(statement: ast.AST) -> list[ast.expr]:
     if isinstance(statement, ast.Assign):
-        targets = statement.targets
-    elif isinstance(statement, (ast.AnnAssign, ast.AugAssign)):
-        targets = [statement.target]
-    else:
-        return []
-    return [e for t in targets for e in (t.elts if isinstance(t, ast.Tuple) else [t])]
+        return statement.targets
+    if isinstance(statement, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+        return [statement.target]
+    return []
 
 
-def _names_bound_to(call: ast.Call, parents: dict[int, ast.AST]) -> set[str]:
-    return {t.id for t in _targets(_statement_of(call, parents)) if isinstance(t, ast.Name)}
+def _names(node: ast.AST, context: type[ast.expr_context]) -> Iterator[str]:
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, context):
+            yield n.id
 
 
-def _is_host_index(
-    call: ast.Call, loop_nodes: list[ast.AST], parents: dict[int, ast.AST], aliases: dict[str, str]
-) -> bool:
-    """True for an ``int(x)`` that indexes, bounds a ``range`` or seeds ``random.Random``."""
-    if not (isinstance(call.func, ast.Name) and call.func.id == "int"):
-        return False
-    names = _names_bound_to(call, parents)
+def _flows_to(
+    call: ast.Call, parents: dict[int, ast.AST]
+) -> tuple[ast.AST, ast.If | ast.While | None, set[str]]:
+    """Follow the value of ``call`` up through operators and scalar casts.
 
-    def uses_it(expr: ast.AST) -> bool:
-        return any(n is call or (isinstance(n, ast.Name) and n.id in names) for n in ast.walk(expr))
+    Returns the node it ends in, the ``if`` or ``while`` it is a test of, and the names it is
+    bound to. A value handed to any other call is no longer the transfer's own result.
+    """
+    node: ast.AST = call
+    while (parent := parents.get(id(node))) is not None:
+        if isinstance(parent, (ast.If, ast.While)) and node is parent.test:
+            return node, parent, set()
+        if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+            targets = _targets(parent)
+            # ``a, b = float(x), float(y)``: each name gets its own element.
+            if isinstance(node, ast.Tuple) or not isinstance(parent.value, ast.Tuple):
+                return node, None, {n for t in targets for n in _names(t, ast.Store)}
+        if isinstance(parent, ast.Tuple) and isinstance(up := parents.get(id(parent)), ast.Assign):
+            bound: set[str] = set()
+            for target in up.targets:
+                if isinstance(target, ast.Tuple) and len(target.elts) == len(parent.elts):
+                    at = next(k for k, e in enumerate(parent.elts) if e is node)
+                    bound |= set(_names(target.elts[at], ast.Store))
+            return node, None, bound
+        cast = (
+            isinstance(parent, ast.Call)
+            and isinstance(parent.func, ast.Name)
+            and parent.func.id in _SCALAR_CASTS
+        )
+        if not (cast or isinstance(parent, (ast.BinOp, ast.BoolOp, ast.UnaryOp, ast.Compare))):
+            break
+        node = parent
+    return node, None, set()
 
-    for node in loop_nodes:
-        if isinstance(node, ast.Subscript) and uses_it(node.slice):
+
+class _Loop:
+    """What the innermost loop around a transfer does with values; built once per loop."""
+
+    def __init__(self, loop: ast.stmt, parents: dict[int, ast.AST], aliases: dict[str, str]):
+        self.loop = loop
+        self.parents = parents
+        nodes = list(_scope_walk([loop]))
+        self.stored = {
+            n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+        }
+        self.reads = Counter(_names(loop, ast.Load))
+        self.tests: dict[str, list[ast.If | ast.While]] = {}
+        self.index_exprs: list[ast.AST] = []
+        for node in nodes:
+            if isinstance(node, (ast.If, ast.While)):
+                for name in set(_names(node.test, ast.Load)):
+                    self.tests.setdefault(name, []).append(node)
+            elif isinstance(node, ast.Subscript):
+                self.index_exprs.append(node.slice)
+            elif isinstance(node, ast.Call):
+                ranged = isinstance(node.func, ast.Name) and node.func.id == "range"
+                if ranged or resolve_dotted(node.func, aliases) == "random.Random":
+                    self.index_exprs.extend(node.args)
+        self.indices = {id(n) for e in self.index_exprs for n in ast.walk(e)}
+        self.index_names = {n for e in self.index_exprs for n in _names(e, ast.Load)}
+        self._decides: dict[int, bool] = {}
+
+    def decides(self, node: ast.If | ast.While) -> bool:
+        """True when the test ends the loop or picks a value that the loop goes on to use."""
+        if isinstance(node, ast.While):
             return True
-        if isinstance(node, ast.Call):
-            range_call = isinstance(node.func, ast.Name) and node.func.id == "range"
-            if range_call or resolve_dotted(node.func, aliases) == "random.Random":
-                if any(map(uses_it, node.args)):
-                    return True
-    return False
+        if id(node) not in self._decides:
+            inside = [n for st in [*node.body, *node.orelse] for n in _scope_walk([st])]
+            own = Counter(n for st in [*node.body, *node.orelse] for n in _names(st, ast.Load))
+            self._decides[id(node)] = any(
+                isinstance(n, (ast.Break, ast.Return, ast.Raise))
+                or (
+                    isinstance(n, ast.Name)
+                    and isinstance(n.ctx, ast.Store)
+                    and self.reads[n.id] > own[n.id]  # read outside the branches
+                )
+                for n in inside
+            )
+        return self._decides[id(node)]
 
-
-def _writes_a_chunk(call: ast.Call, loop: ast.AST, parents: dict[int, ast.AST]) -> bool:
-    """True for ``out[start:end] = np.asarray(x)``, or an append in a stepped ``range`` loop."""
-    for target in _targets(_statement_of(call, parents)):
-        if isinstance(target, ast.Subscript) and any(
-            isinstance(n, ast.Slice) for n in ast.walk(target.slice)
+    def needs_on_host(self, call: ast.Call) -> bool:
+        """True when the loop cannot go on without this value on the host."""
+        element = call.func.value if isinstance(call.func, ast.Attribute) else None
+        if any(self._is_fixed_element(a) for a in [element, *call.args]):
+            return False
+        node, test, names = _flows_to(call, self.parents)
+        if test is not None:
+            return self.decides(test)
+        if any(
+            t.lineno >= call.lineno or isinstance(t, ast.While)
+            for name in names
+            for t in self.tests.get(name, [])
+            if self.decides(t)
         ):
             return True
-    parent = parents.get(id(call))
-    return (
-        isinstance(parent, ast.Call)
-        and isinstance(parent.func, ast.Attribute)
-        and parent.func.attr == "append"
-        and isinstance(loop, ast.For)
-        and isinstance(loop.iter, ast.Call)
-        and isinstance(loop.iter.func, ast.Name)
-        and loop.iter.func.id == "range"
-        and len(loop.iter.args) == 3
-    )
+        is_int = isinstance(call.func, ast.Name) and call.func.id == "int"
+        return is_int and (id(node) in self.indices or bool(names & self.index_names))
+
+    def _is_fixed_element(self, expr: ast.AST | None) -> bool:
+        """True for ``edges[i]`` or ``self.perm[i]`` where the loop leaves the array alone."""
+        if not isinstance(expr, ast.Subscript):
+            return False
+        base = expr.value
+        while isinstance(base, (ast.Attribute, ast.Subscript)):
+            base = base.value
+        return isinstance(base, ast.Name) and base.id not in self.stored
+
+    def writes_a_chunk(self, call: ast.Call) -> bool:
+        """True for an array copy into ``out[start:end]``, or appended in a stepped loop."""
+        if isinstance(call.func, ast.Name) and call.func.id in _SCALAR_CASTS:
+            return False
+        if isinstance(call.func, ast.Attribute) and call.func.attr == "item":
+            return False
+        node: ast.AST = call
+        while (parent := self.parents.get(id(node))) is not None and not isinstance(node, ast.stmt):
+            if isinstance(parent, ast.Call) and isinstance(parent.func, ast.Attribute):
+                if parent.func.attr == "append" and _is_stepped(self.loop):
+                    return True
+            node = parent
+        return any(
+            isinstance(part, ast.Slice) and (part.lower is not None or part.upper is not None)
+            for target in _targets(node)
+            for sub in ast.walk(target)
+            if isinstance(sub, ast.Subscript)
+            for part in ast.walk(sub.slice)
+        )
+
+
+def _is_stepped(loop: ast.AST) -> bool:
+    """True for ``for i in range(start, stop, step)`` with a step that skips ahead."""
+    if not isinstance(loop, ast.For) or not isinstance(loop.iter, ast.Call):
+        return False
+    func, args = loop.iter.func, loop.iter.args
+    if not (isinstance(func, ast.Name) and func.id == "range" and len(args) == 3):
+        return False
+    step = args[2]
+    if isinstance(step, ast.UnaryOp):
+        return False
+    return not (isinstance(step, ast.Constant) and step.value == 1)
 
 
 def _scope_diagnostics(
@@ -211,14 +273,12 @@ def _scope_diagnostics(
     tainted = _device_names(body, aliases, jit_table)
     out: list[Diagnostic] = []
     seen: set[int] = set()
+    parents = {id(c): n for s in body for n in ast.walk(s) for c in ast.iter_child_nodes(n)}
+    contexts: dict[int, _Loop] = {}
     for loop in (n for n in _scope_walk(body) if isinstance(n, _LOOPS)):
         loop_nodes = list(_scope_walk(loop.body))
         if _times_the_loop(loop_nodes, aliases):
             continue
-        parents = {id(c): n for n in ast.walk(loop) for c in ast.iter_child_nodes(n)}
-        tests = _deciding_tests(loop)
-        tested = {id(n) for t in tests for n in ast.walk(t)}
-        test_names = {n.id for t in tests for n in ast.walk(t) if isinstance(n, ast.Name)}
         for call in (n for n in loop_nodes if isinstance(n, ast.Call)):
             if id(call) in seen:
                 continue
@@ -226,14 +286,14 @@ def _scope_diagnostics(
             if hit is None:
                 continue
             seen.add(id(call))
-            if _writes_a_chunk(call, loop, parents) or (
-                not _reads_an_element(call, parents, loop)
-                and (
-                    id(call) in tested
-                    or _names_bound_to(call, parents) & test_names
-                    or _is_host_index(call, loop_nodes, parents, aliases)
-                )
-            ):
+            inner: ast.AST = call
+            while not isinstance(inner, _LOOPS):
+                inner = parents[id(inner)]
+            assert isinstance(inner, ast.stmt)
+            if id(inner) not in contexts:
+                contexts[id(inner)] = _Loop(inner, parents, aliases)
+            context = contexts[id(inner)]
+            if context.writes_a_chunk(call) or context.needs_on_host(call):
                 continue
             op, name = hit
             msg = (
