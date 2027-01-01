@@ -1,0 +1,63 @@
+# Rubric, fixed before any labelling. Two judges label every sampled finding independently from
+# the source file; disagreements are ruled on afterwards and recorded.
+#
+# JL021 "host loop over replicates; batch the replicate axis"
+#   right:   the iterations are independent replicates (seeds, resamples, restarts, keys) and each
+#            does numerical array work that could be batched along that axis, even with some effort.
+#   wrong:   no batchable numeric work (validation, I/O, printing, plotting, assembling records);
+#            iterations depend on each other; the loop is not over replicates; it chunks on purpose
+#            to bound memory; or each pass drives a pipeline that cannot run in one array program
+#            (subprocess, file loading, an external framework's training).
+#   unclear: the file does not settle it.
+#
+# JL023 "device value forced to host inside a loop; keep on device and transfer once"
+#   right:   the value is a device array and the transfer could move after the loop (or be dropped)
+#            without changing what the program does.
+#   wrong:   the value is not a device array; the loop needs the value on host to decide what to do
+#            next; the transfer bounds device memory (chunked output to disk or a host array);
+#            or the loop is a short fixed reporting loop where nothing can be saved.
+#   unclear: the file does not settle it.
+
+[experiment]
+hypothesis = "On a random sample of real findings, JL021 and JL023 are each right at least 80% of the time."
+stage_name = "validation"
+novel = true
+
+[outcomes.pass]
+condition = "min_precision >= 0.8"
+decision = "leave both rules; fix only single clear cases"
+reasoning = "both rules are mostly right"
+is_residual = false
+
+[outcomes.marginal]
+condition = "min_precision >= 0.5 AND min_precision < 0.8"
+decision = "fix every wrong cause seen 3 or more times that source code alone can detect"
+reasoning = "useful but noisy"
+is_residual = false
+
+[outcomes.fail]
+condition = "min_precision < 0.5"
+decision = "fix the causes and, if they cannot be detected, consider turning the rule off by default"
+reasoning = "more often wrong than right"
+is_residual = true
+
+[result_schema]
+min_precision = "float"
+jl021_precision = "float"
+jl021_low = "float"
+jl021_high = "float"
+jl021_right = "int"
+jl021_wrong = "int"
+jl021_unclear = "int"
+jl023_precision = "float"
+jl023_low = "float"
+jl023_high = "float"
+jl023_right = "int"
+jl023_wrong = "int"
+jl023_unclear = "int"
+agreement = "float"
+n_items = "int"
+
+[breakdown]
+unit = "rule"
+waive = "min_precision is the smaller of two rules, and both are reported with their counts"
