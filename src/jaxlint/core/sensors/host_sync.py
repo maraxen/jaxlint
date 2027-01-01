@@ -6,6 +6,13 @@ the device against Python once per trip. The sensor is AST-only and flow-insensi
 a scope: a name is device-tainted when any assignment in the same scope binds it to a device
 expression. Loops whose body reads a wall clock (``time.perf_counter``, ``timeit``) are benchmark
 loops, where a sync is intentional, and are skipped.
+
+Two transfers cannot move out of their loop and are not reported: one whose value the loop needs
+on the host, and a chunk written out to bound device memory (stored into a slice, or appended in a
+``range(start, stop, step)`` loop). The loop needs a value that decides a ``while``, or an ``if``
+that leaves the loop or changes a name the loop reads, or whose ``int`` indexes, bounds a
+``range`` or seeds ``random.Random``. Elements read from an array that the loop does not change
+are still reported: the whole array can be transferred once.
 """
 
 from __future__ import annotations
@@ -103,6 +110,101 @@ def _scope_walk(stmts: list[ast.stmt]) -> Iterator[ast.AST]:
                 stack.append(child)
 
 
+def _deciding_tests(loop: ast.AST) -> list[ast.expr]:
+    """Tests in ``loop`` that decide how it goes on: they end it or change what it reads."""
+    read = {n.id for n in ast.walk(loop) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+    out: list[ast.expr] = []
+    for node in ast.walk(loop):
+        if isinstance(node, (ast.While, ast.Assert)):
+            out.append(node.test)
+        elif isinstance(node, ast.If):
+            inside = [n for s in [*node.body, *node.orelse] for n in ast.walk(s)]
+            if any(
+                isinstance(n, (ast.Break, ast.Return, ast.Raise))
+                or (isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and n.id in read)
+                for n in inside
+            ):
+                out.append(node.test)
+    return out
+
+
+def _reads_an_element(call: ast.Call, parents: dict[int, ast.AST], loop: ast.AST) -> bool:
+    """True for ``float(edges[i])`` where the innermost loop around it leaves ``edges`` alone."""
+    node: ast.AST = call
+    while not isinstance(node, _LOOPS) and id(node) in parents:
+        node = parents[id(node)]
+    inner = node if isinstance(node, _LOOPS) else loop
+    stored = {
+        n.id for n in ast.walk(inner) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+    }
+    return any(
+        isinstance(a, ast.Subscript) and isinstance(a.value, ast.Name) and a.value.id not in stored
+        for a in call.args
+    )
+
+
+def _statement_of(node: ast.AST, parents: dict[int, ast.AST]) -> ast.AST:
+    while not isinstance(node, ast.stmt) and id(node) in parents:
+        node = parents[id(node)]
+    return node
+
+
+def _targets(statement: ast.AST) -> list[ast.expr]:
+    if isinstance(statement, ast.Assign):
+        targets = statement.targets
+    elif isinstance(statement, (ast.AnnAssign, ast.AugAssign)):
+        targets = [statement.target]
+    else:
+        return []
+    return [e for t in targets for e in (t.elts if isinstance(t, ast.Tuple) else [t])]
+
+
+def _names_bound_to(call: ast.Call, parents: dict[int, ast.AST]) -> set[str]:
+    return {t.id for t in _targets(_statement_of(call, parents)) if isinstance(t, ast.Name)}
+
+
+def _is_host_index(
+    call: ast.Call, loop_nodes: list[ast.AST], parents: dict[int, ast.AST], aliases: dict[str, str]
+) -> bool:
+    """True for an ``int(x)`` that indexes, bounds a ``range`` or seeds ``random.Random``."""
+    if not (isinstance(call.func, ast.Name) and call.func.id == "int"):
+        return False
+    names = _names_bound_to(call, parents)
+
+    def uses_it(expr: ast.AST) -> bool:
+        return any(n is call or (isinstance(n, ast.Name) and n.id in names) for n in ast.walk(expr))
+
+    for node in loop_nodes:
+        if isinstance(node, ast.Subscript) and uses_it(node.slice):
+            return True
+        if isinstance(node, ast.Call):
+            range_call = isinstance(node.func, ast.Name) and node.func.id == "range"
+            if range_call or resolve_dotted(node.func, aliases) == "random.Random":
+                if any(map(uses_it, node.args)):
+                    return True
+    return False
+
+
+def _writes_a_chunk(call: ast.Call, loop: ast.AST, parents: dict[int, ast.AST]) -> bool:
+    """True for ``out[start:end] = np.asarray(x)``, or an append in a stepped ``range`` loop."""
+    for target in _targets(_statement_of(call, parents)):
+        if isinstance(target, ast.Subscript) and any(
+            isinstance(n, ast.Slice) for n in ast.walk(target.slice)
+        ):
+            return True
+    parent = parents.get(id(call))
+    return (
+        isinstance(parent, ast.Call)
+        and isinstance(parent.func, ast.Attribute)
+        and parent.func.attr == "append"
+        and isinstance(loop, ast.For)
+        and isinstance(loop.iter, ast.Call)
+        and isinstance(loop.iter.func, ast.Name)
+        and loop.iter.func.id == "range"
+        and len(loop.iter.args) == 3
+    )
+
+
 def _scope_diagnostics(
     body: list[ast.stmt], path: Path, aliases: dict[str, str], jit_table: dict[str, str]
 ) -> list[Diagnostic]:
@@ -113,6 +215,10 @@ def _scope_diagnostics(
         loop_nodes = list(_scope_walk(loop.body))
         if _times_the_loop(loop_nodes, aliases):
             continue
+        parents = {id(c): n for n in ast.walk(loop) for c in ast.iter_child_nodes(n)}
+        tests = _deciding_tests(loop)
+        tested = {id(n) for t in tests for n in ast.walk(t)}
+        test_names = {n.id for t in tests for n in ast.walk(t) if isinstance(n, ast.Name)}
         for call in (n for n in loop_nodes if isinstance(n, ast.Call)):
             if id(call) in seen:
                 continue
@@ -120,6 +226,15 @@ def _scope_diagnostics(
             if hit is None:
                 continue
             seen.add(id(call))
+            if _writes_a_chunk(call, loop, parents) or (
+                not _reads_an_element(call, parents, loop)
+                and (
+                    id(call) in tested
+                    or _names_bound_to(call, parents) & test_names
+                    or _is_host_index(call, loop_nodes, parents, aliases)
+                )
+            ):
+                continue
             op, name = hit
             msg = (
                 f"`{op}` on device value `{name}` inside a loop forces a host sync every "
