@@ -2,6 +2,15 @@
 
 Notable changes to jaxlint are listed here. Versions match the `version` field in [`pyproject.toml`](https://github.com/maraxen/jaxlint/blob/main/pyproject.toml) at release time.
 
+## 0.7.2
+
+**Fewer JL023 false alarms.** On a sample of 30 JL023 findings from real projects, 11 were right.
+
+- JL023 no longer flags a transfer the loop needs on the host to decide what to do next.
+- JL023 no longer flags chunked output written to the host to bound device memory.
+- On the same sample all 11 right findings are still reported and 14 of the 19 wrong ones are gone.
+- JL021 was right for 25 of 29 judged findings and is unchanged.
+
 ## 0.7.1
 
 **Fewer false alarms.** Found by running jaxlint on 39 JAX projects.
